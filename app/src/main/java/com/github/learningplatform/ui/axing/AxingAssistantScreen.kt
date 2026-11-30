@@ -555,12 +555,7 @@ private fun AnswerSection(
                 answer.blocks.forEachIndexed { index, block ->
                     if (index > 0) Spacer(Modifier.height(10.dp))
                     when (block) {
-                        is AxingBlock.Paragraph -> Text(
-                            text = block.text,
-                            fontSize = 15.sp,
-                            lineHeight = 24.sp,
-                            color = TextPrimary
-                        )
+                        is AxingBlock.Paragraph -> AxingMarkdownText(text = block.text)
                         is AxingBlock.Bullets -> BulletList(block.items)
                         is AxingBlock.Sources -> SourceList(block.items)
                         is AxingBlock.Quotes -> QuoteList(block.items)
@@ -593,7 +588,9 @@ private fun AnswerSection(
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AnswerActionChip(label = "重新生成", icon = NavIcons.Refresh, onClick = onRegenerate)
-            if (answer.capability != AxingCapability.PPT) {
+            // act 已通过 generate_ppt 出了卡片时，不再重复露出「做成 PPT」
+            val hasDeck = answer.blocks.any { block -> block is AxingBlock.Deck }
+            if (answer.capability != AxingCapability.PPT && !hasDeck) {
                 AnswerActionChip(label = "做成 PPT", icon = AxingIcons.Slideshow, onClick = onMakePpt)
             }
         }

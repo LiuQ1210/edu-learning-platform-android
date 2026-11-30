@@ -936,6 +936,8 @@ class AxingViewModel @Inject constructor(
                 detail.status == AgentTaskDto.STATUS_FAILED ->
                     add(AxingBlock.Paragraph(detail.errorMsg.ifBlank { "任务执行失败，请稍后重试" }))
             }
+            // act 里调过 generate_ppt 时也还原成卡片，避免答复里只剩一个 OSS 下载链接
+            addActPptDeck(detail.steps)
             addRefBlocks(detail.refs)
         }
         pushAnswer(
@@ -1411,6 +1413,8 @@ class AxingViewModel @Inject constructor(
                     }
                     if (output != null) {
                         if (output.answer.isNotBlank()) add(AxingBlock.Paragraph(output.answer))
+                        // 历史消息同样还原 act 里生成的 PPT 卡片
+                        addActPptDeck(steps)
                         addRefBlocks(output.refs)
                         if (output.truncated) {
                             add(AxingBlock.Paragraph("已达到执行上限，结果可能不完整。"))
@@ -1428,6 +1432,21 @@ class AxingViewModel @Inject constructor(
             else ->
                 add(taskCardBlock(title, task, "任务处理中，完成后可在此查看"))
         }
+    }
+
+    /**
+     * 执行型智能体里如果调用过 `generate_ppt`，它的 observation 结构和 `/ppt/generate`
+     * 的 outputJson 一致（url / fileName / pageCount / slides / outline），
+     * 这里直接复用 [AgentRepository.parsePpt] 还原 PPT 卡片，
+     * 否则用户只能在答复正文里看到一个 OSS 下载链接。
+     */
+    private fun MutableList<AxingBlock>.addActPptDeck(steps: List<AgentTaskStepDto>) {
+        val step = steps.lastOrNull { step ->
+            step.isObservation && step.toolName == GENERATE_PPT && step.status == "ok"
+        } ?: return
+        val ppt = AgentRepository.parsePpt(step.observationJson) ?: return
+        if (ppt.slides.isEmpty() && ppt.url.isBlank()) return
+        add(AxingBlock.Deck(ppt.toDeck(null)))
     }
 
     private fun taskCardBlock(title: String, task: AgentTaskDto, detail: String): AxingBlock =
@@ -1709,6 +1728,9 @@ class AxingViewModel @Inject constructor(
 
         /** 长期记忆单条上限（超出后端截断） */
         const val MEMORY_MAX_LENGTH = 500
+
+        /** act 白名单里的 PPT 工具名，用于从步骤 observation 还原卡片 */
+        const val GENERATE_PPT = "generate_ppt"
 
         /** 「把 X 做成一份 PPT」里的动宾尾巴，生成主题时要剥掉 */
         val PPT_SUFFIX = Regex(
