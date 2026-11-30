@@ -47,7 +47,10 @@ data class AxingUiState(
     val input: String = "",
     val capability: AxingCapability? = null,
     val course: AxingCourse? = null,
-    val imageUri: String? = null,
+    /** 待发送图片，最多 [MAX_CHAT_IMAGES] 张（后端同一上限） */
+    val images: List<String> = emptyList(),
+    /** PPT 生成页数，后端 limit 1~20 */
+    val pptPages: Int = 6,
     val isThinking: Boolean = false,
     val thinkingLabel: String = "阿星正在整理回答…",
     val showCoursePicker: Boolean = false,
@@ -214,12 +217,28 @@ class AxingViewModel @Inject constructor(
         update { it.copy(course = course, showCoursePicker = false) }
     }
 
+    /** 追加待发送图片：去重、最多 3 张（后端 `/agent/chat` 同一上限） */
     fun attachImage(uri: String) {
-        update { it.copy(imageUri = uri) }
+        val current = _state.value.images
+        if (uri in current) return
+        if (current.size >= MAX_CHAT_IMAGES) {
+            notify("最多支持 $MAX_CHAT_IMAGES 张图片")
+            return
+        }
+        update { it.copy(images = it.images + uri) }
+    }
+
+    fun removeImage(uri: String) {
+        update { it.copy(images = it.images.filterNot { item -> item == uri }) }
     }
 
     fun clearImage() {
-        update { it.copy(imageUri = null) }
+        update { it.copy(images = emptyList()) }
+    }
+
+    /** PPT 页数：后端 `/ppt/generate` 只接受 1~20，超界直接钳住 */
+    fun setPptPages(pages: Int) {
+        update { it.copy(pptPages = pages.coerceIn(1, 20)) }
     }
 
     // ------------------------------------------------------------ 历史会话
@@ -289,7 +308,7 @@ class AxingViewModel @Inject constructor(
             it.copy(
                 messages = emptyList(),
                 input = "",
-                imageUri = null,
+                images = emptyList(),
                 capability = null,
                 showDrawer = false,
                 sessionId = item.sessionId,
@@ -468,7 +487,7 @@ class AxingViewModel @Inject constructor(
                 messages = emptyList(),
                 input = "",
                 capability = null,
-                imageUri = null,
+                images = emptyList(),
                 isThinking = false,
                 streamingText = "",
                 liveSteps = emptyList(),
@@ -481,6 +500,21 @@ class AxingViewModel @Inject constructor(
                 hasEarlier = false,
                 firstMessageId = 0
             )
+        }
+        // 后端支持先建空会话：历史列表里立刻出现这条「新对话」。
+        // 建失败就退回老行为（首条消息由后端自动建会话），不影响发消息。
+        viewModelScope.launch {
+            try {
+                val session = agentRepository.createSession("新对话")
+                // 等待期间用户已经发出第一条消息，就别用空会话 ID 覆盖掉
+                if (session.sessionId > 0 && _state.value.messages.isEmpty()) {
+                    update { it.copy(sessionId = session.sessionId, sessionScene = "chat") }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                notify("新建会话失败，发送第一条消息时会自动创建")
+            }
         }
     }
 
@@ -615,12 +649,12 @@ class AxingViewModel @Inject constructor(
     fun send() {
         val current = _state.value
         if (current.isThinking) return
-        val imageUri = current.imageUri
+        val images = current.images
         // 只点了能力、没有输入时，气泡里补一句可读的话；真正提交的标题类参数仍用 typed
         val typed = current.input.trim()
         val text = typed.ifBlank {
             when {
-                imageUri != null -> "请描述这张图片的内容"
+                images.isNotEmpty() -> if (images.size > 1) "请描述这几张图片的内容" else "请描述这张图片的内容"
                 current.capability != null -> "帮我${current.capability.label}"
                 else -> return
             }
@@ -628,9 +662,9 @@ class AxingViewModel @Inject constructor(
         val capability = current.capability ?: inferCapability(text)
         update {
             it.copy(
-                messages = it.messages + AxingMessage.User(text, imageUri),
+                messages = it.messages + AxingMessage.User(text, images),
                 input = "",
-                imageUri = null,
+                images = emptyList(),
                 capability = null,
                 isThinking = true,
                 thinkingLabel = thinkingLabelOf(capability),
@@ -641,7 +675,7 @@ class AxingViewModel @Inject constructor(
                 cancelling = false
             )
         }
-        dispatch(text, capability, imageUri, typed = typed)
+        dispatch(text, capability, images, typed = typed)
     }
 
     fun regenerate() {
@@ -665,7 +699,7 @@ class AxingViewModel @Inject constructor(
                 activeTaskId = 0
             )
         }
-        dispatch(lastUser.text, capability, lastUser.imageUri, typed = lastUser.text, retry = true)
+        dispatch(lastUser.text, capability, lastUser.images, typed = lastUser.text, retry = true)
     }
 
     /** 回答卡上的「做成 PPT」：用当前课程生成，不需要用户再输入 */
@@ -715,14 +749,14 @@ class AxingViewModel @Inject constructor(
     private fun dispatch(
         text: String,
         capability: AxingCapability,
-        imageUri: String?,
+        images: List<String>,
         typed: String = "",
         retry: Boolean = false
     ) {
         launchAnswer {
-            if (imageUri != null) {
-                // 只有 /chat 支持图片，图片提问统一走课程问答
-                answerChat(text, AxingCapability.QA, imageUri)
+            if (images.isNotEmpty()) {
+                // 带图提问统一走课程问答：流式也支持图片（后端 /chat/stream 收 imageUrls）
+                answerChat(text, AxingCapability.QA, images)
                 return@launchAnswer
             }
             when (capability) {
@@ -736,7 +770,7 @@ class AxingViewModel @Inject constructor(
                 AxingCapability.VIDEO -> answerVideo()
                 AxingCapability.PPT -> answerPpt(typed.ifBlank { text })
                 AxingCapability.STUDY -> answerStudy()
-                AxingCapability.SUMMARY, AxingCapability.QA -> answerChat(text, capability, null)
+                AxingCapability.SUMMARY, AxingCapability.QA -> answerChat(text, capability, emptyList())
             }
         }
     }
@@ -796,18 +830,20 @@ class AxingViewModel @Inject constructor(
     private suspend fun answerChat(
         text: String,
         capability: AxingCapability,
-        imageUri: String?
+        imageUris: List<String>
     ) {
         val course = _state.value.course
         // 社区会话不能当作课程会话续用
         val sessionId = continuationId("chat", "course")
-        val imageUrls = imageUri?.let { listOf(uploadChatImage(it)) }.orEmpty()
+        // 逐张上传，任意一张失败即中止（后端要求地址必须来自本平台 OSS）
+        val imageUrls = buildList { imageUris.forEach { add(uploadChatImage(it)) } }
 
-        val result = if (imageUrls.isEmpty() && _state.value.streamingReply) {
+        val result = if (_state.value.streamingReply) {
             agentRepository.chatStreaming(
                 question = text,
                 courseId = course?.id?.takeIf { it > 0 },
                 sessionId = sessionId,
+                imageUrls = imageUrls,
                 onDelta = { partial -> update { it.copy(streamingText = partial) } }
             )
         } else {
@@ -1181,17 +1217,24 @@ class AxingViewModel @Inject constructor(
     private suspend fun answerPpt(topic: String) {
         val course = _state.value.course
         // 用户可能输入「把 Java 集合做成一份 PPT」：去掉前缀与动宾尾巴后只留标题
-        val cleaned = topic.trim()
+        var cleaned = topic.trim()
             .replace(PPT_PREFIX, "")
             .replace(PPT_SUFFIX, "")
             .trim()
+        // 「总结这门课并做成一份 PPT」剥掉尾巴后会留下孤零零的「并」，一并清掉
+        while (true) {
+            val next = cleaned.replace(PPT_TAIL, "").trim()
+            if (next == cleaned) break
+            cleaned = next
+        }
         val title = cleaned.takeIf { it.isNotBlank() && it.length <= 100 }
             ?: course?.title?.takeIf { it.isNotBlank() }?.let { "《$it》课程汇报" }
             ?: "课程学习总结"
         val start = agentRepository.startPpt(
             topic = title,
             videoId = _state.value.videoId.takeIf { it > 0 },
-            sessionId = continuationId("ppt", "chat")
+            sessionId = continuationId("ppt", "chat"),
+            pages = _state.value.pptPages
         )
         update {
             it.copy(
@@ -1247,7 +1290,7 @@ class AxingViewModel @Inject constructor(
     ): AxingMessage? = when (role) {
         "user" -> AxingMessage.User(
             text = content,
-            imageUri = images.firstOrNull()
+            images = images
         )
         "assistant" -> AxingMessage.Assistant(
             AxingAnswer(
@@ -1652,6 +1695,9 @@ class AxingViewModel @Inject constructor(
     }
 
     private companion object {
+        /** 与后端 `ApiV1AgentController.MAX_CHAT_IMAGES` 一致：单次最多 3 张图 */
+        const val MAX_CHAT_IMAGES = 3
+
         /** 与后端一致：会话消息默认一页 30 条 */
         const val HISTORY_PAGE_SIZE = 30
 
@@ -1671,5 +1717,8 @@ class AxingViewModel @Inject constructor(
 
         /** 主题前的客套话 */
         val PPT_PREFIX = Regex("^(帮我|请|麻烦|我想|想要)?\\s*(把|将)?\\s*")
+
+        /** 主题尾部的连接词与标点，如「…这门课并」剥掉尾巴后残留的「并」 */
+        val PPT_TAIL = Regex("(并|并且|且|和|以及|然后|再|、|，|。|；|：)\\s*$")
     }
 }

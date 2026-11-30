@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -128,9 +129,12 @@ fun AxingAssistantScreen(
         }
     }
 
+    // 与后端 MAX_CHAT_IMAGES 一致：一次最多 3 张，多选走系统照片选择器
     val imagePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri -> uri?.let { viewModel.attachImage(it.toString()) } }
+        contract = ActivityResultContracts.PickMultipleVisualMedia(3)
+    ) { uris ->
+        uris.forEach { uri -> viewModel.attachImage(uri.toString()) }
+    }
 
     // 新消息 / 思考态出现时滚到底部；流式每约 120 字跟一次，向上翻历史时 lastMessage 不变
     val lastMessage = state.messages.lastOrNull()
@@ -234,12 +238,18 @@ fun AxingAssistantScreen(
                 input = state.input,
                 capability = state.capability,
                 course = state.course,
-                imageUri = state.imageUri,
+                images = state.images,
+                pptPages = state.pptPages,
                 onInputChange = viewModel::setInput,
                 onSelectCapability = viewModel::selectCapability,
                 onClearCapability = viewModel::clearCapability,
-                onPickImage = { imagePicker.launch("image/*") },
-                onClearImage = viewModel::clearImage,
+                onPickImage = {
+                    imagePicker.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                onRemoveImage = viewModel::removeImage,
+                onPptPages = viewModel::setPptPages,
                 onSend = viewModel::send
             )
         }
@@ -483,15 +493,19 @@ private fun UserBubble(message: AxingMessage.User) {
             modifier = Modifier.widthIn(max = 300.dp)
         ) {
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                message.imageUri?.let { uri ->
-                    AsyncImage(
-                        model = uri,
-                        contentDescription = "上传的图片",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(width = 160.dp, height = 110.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                    )
+                if (message.images.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        message.images.take(3).forEach { uri ->
+                            AsyncImage(
+                                model = uri,
+                                contentDescription = "上传的图片",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(width = 88.dp, height = 88.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                            )
+                        }
+                    }
                     if (message.text.isNotBlank()) Spacer(Modifier.height(8.dp))
                 }
                 if (message.text.isNotBlank()) {
@@ -1129,12 +1143,14 @@ private fun AxingInputBar(
     input: String,
     capability: AxingCapability?,
     course: AxingCourse?,
-    imageUri: String?,
+    images: List<String>,
+    pptPages: Int,
     onInputChange: (String) -> Unit,
     onSelectCapability: (AxingCapability) -> Unit,
     onClearCapability: () -> Unit,
     onPickImage: () -> Unit,
-    onClearImage: () -> Unit,
+    onRemoveImage: (String) -> Unit,
+    onPptPages: (Int) -> Unit,
     onSend: () -> Unit
 ) {
     val placeholder = when {
@@ -1142,7 +1158,7 @@ private fun AxingInputBar(
         course != null -> "就《${course.title}》提问…"
         else -> "问课程、查数据、做 PPT..."
     }
-    val canSend = input.isNotBlank() || imageUri != null || capability != null
+    val canSend = input.isNotBlank() || images.isNotEmpty() || capability != null
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -1167,32 +1183,57 @@ private fun AxingInputBar(
                     )
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
-                if (imageUri != null) {
-                    Box(modifier = Modifier.padding(bottom = 8.dp)) {
-                        AsyncImage(
-                            model = imageUri,
-                            contentDescription = "待发送图片",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(64.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                        )
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .offset(x = 6.dp, y = (-6).dp)
-                                .size(20.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF3A3A44))
-                                .clickable(onClick = onClearImage),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                NavIcons.Close,
-                                contentDescription = "移除图片",
-                                tint = Color.White,
-                                modifier = Modifier.size(13.dp)
+                // 选到「PPT」能力时才出现页数选择，避免平时占地方
+                if (capability == AxingCapability.PPT) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    ) {
+                        Text("PPT 页数", fontSize = 11.sp, color = TextHint)
+                        Spacer(Modifier.width(8.dp))
+                        listOf(6, 10, 15).forEach { pages ->
+                            PptPageChip(
+                                pages = pages,
+                                selected = pptPages == pages,
+                                onClick = { onPptPages(pages) }
                             )
+                            Spacer(Modifier.width(6.dp))
+                        }
+                    }
+                }
+                if (images.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.padding(bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        images.forEach { uri ->
+                            Box {
+                                AsyncImage(
+                                    model = uri,
+                                    contentDescription = "待发送图片",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(64.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 6.dp, y = (-6).dp)
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF3A3A44))
+                                        .clickable { onRemoveImage(uri) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        NavIcons.Close,
+                                        contentDescription = "移除图片",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -1266,6 +1307,25 @@ private fun AxingInputBar(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PptPageChip(pages: Int, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = if (selected) Primary else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, if (selected) Primary else Divider),
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+    ) {
+        Text(
+            text = "$pages 页",
+            fontSize = 11.sp,
+            color = if (selected) Color.White else TextSecondary,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+        )
     }
 }
 

@@ -110,12 +110,16 @@ class AgentRepository @Inject constructor(
     suspend fun startStream(
         question: String,
         courseId: Long?,
-        sessionId: Long?
+        sessionId: Long?,
+        imageUrls: List<String> = emptyList()
     ): AgentChatResult {
         val body = buildJsonObject {
-            put("question", question)
+            if (question.isNotBlank()) put("question", question)
             if (courseId != null && courseId > 0) put("courseId", courseId)
             if (sessionId != null && sessionId > 0) put("sessionId", sessionId)
+            if (imageUrls.isNotEmpty()) {
+                put("imageUrls", JsonArray(imageUrls.map { JsonPrimitive(it) }))
+            }
         }
         val p = agentApi.chatStream(body).okBody().payload()
         return AgentChatResult(
@@ -145,12 +149,13 @@ class AgentRepository @Inject constructor(
         question: String,
         courseId: Long?,
         sessionId: Long?,
+        imageUrls: List<String> = emptyList(),
         onDelta: (String) -> Unit = {}
     ): AgentChatResult {
         val stream = runCatching { streamClient.open() }.getOrNull()
-            ?: return chat(question, courseId, sessionId)
+            ?: return chat(question, courseId, sessionId, imageUrls)
         try {
-            val start = startStream(question, courseId, sessionId)
+            val start = startStream(question, courseId, sessionId, imageUrls)
             if (start.requestId.isBlank()) {
                 throw ApiException(-1, "流式问答初始化失败，请重试")
             }

@@ -235,15 +235,8 @@ fun ArticleDetailScreen(
                             expanded = menuExpanded,
                             onDismissRequest = { menuExpanded = false }
                         ) {
-                            DropdownMenuItem(
-                                text = { Text("写笔记") },
-                                onClick = {
-                                    menuExpanded = false
-                                    // 笔记接口同样只认已发布内容，审核中直接拦下
-                                    if (published) viewModel.showNoteDialog()
-                                    else toast("文章审核通过后才能记笔记")
-                                }
-                            )
+                            // 顶栏已有蓝色「记笔记」入口，这里不再重复放一个「写笔记」，
+                            // 两个入口调用的是同一个弹窗，留着只会让人以为功能不同。
                             DropdownMenuItem(
                                 text = { Text("举报") },
                                 onClick = {

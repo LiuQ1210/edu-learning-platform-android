@@ -35,12 +35,14 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
@@ -72,6 +74,8 @@ import com.github.learningplatform.ui.theme.TextPrimary
 import com.github.learningplatform.ui.theme.TextSecondary
 import java.util.Locale
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.filter
 
 /**
  * 课程首页（对齐 UI 稿「课程首页」）。
@@ -507,7 +511,6 @@ private fun FeaturedCourseCarousel(
     }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = virtualStart)
     val scope = rememberCoroutineScope()
-    var autoScrollSuspended by remember { mutableStateOf(false) }
 
     // firstVisibleItemIndex 是 @FrequentlyChangingValue（滚动时每一帧都变），
     // 直接读会在滚动期间触发整页重组；用 derivedStateOf 只在「页码变化」时才通知 UI。
@@ -517,18 +520,9 @@ private fun FeaturedCourseCarousel(
         }
     }
 
-    // 用户一动手就暂停自动播放，8 秒后恢复，避免「刚滑过去又被自动翻走」
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) {
-            autoScrollSuspended = true
-        } else if (autoScrollSuspended) {
-            delay(8000)
-            autoScrollSuspended = false
-        }
-    }
-
-    LaunchedEffect(courses.size, autoScrollSuspended) {
-        if (courses.size <= 1 || autoScrollSuspended) return@LaunchedEffect
+    // 自动轮播独立循环，理由同 BannerCarousel：不能让滚动状态反过来取消自己的动画
+    LaunchedEffect(courses.size) {
+        if (courses.size <= 1) return@LaunchedEffect
         while (true) {
             delay(5000)
             // 永远向前翻一页；虚拟列表没有边界，不存在回绕
@@ -559,6 +553,25 @@ private fun FeaturedCourseCarousel(
             // 每页占满视口宽、卡片在页内居中：snap 对齐整页后左右留白始终相等，
             // 不会出现「第一页贴左、翻页后又贴左」的间距跳变
             val sideInset = (maxWidth - cardWidth) / 2
+            val pageWidthPx = with(LocalDensity.current) { maxWidth.toPx() }
+
+            // 同 BannerCarousel：滚动停止后若不在整页，吸到最近一页
+            LaunchedEffect(listState, pageWidthPx) {
+                snapshotFlow { listState.isScrollInProgress }
+                    .filter { !it }
+                    .collect {
+                        val offset = listState.firstVisibleItemScrollOffset
+                        if (offset > 2) {
+                            val target = if (offset > pageWidthPx / 2) {
+                                listState.firstVisibleItemIndex + 1
+                            } else {
+                                listState.firstVisibleItemIndex
+                            }
+                            listState.animateScrollToItem(target)
+                        }
+                    }
+            }
+
             LazyRow(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
@@ -576,7 +589,7 @@ private fun FeaturedCourseCarousel(
                         // wrap-content（卡片宽随图片原始尺寸变化，间距就不等）；
                         // 必须显式给页宽 = 视口宽，snap 才能按整页对齐
                         modifier = Modifier
-                            .width(maxWidth)
+                            .fillParentMaxWidth()
                             .padding(horizontal = sideInset)
                             .fillMaxHeight()
                             .clip(RoundedCornerShape(16.dp))
@@ -707,7 +720,6 @@ private fun BannerCarousel(
         } else 0
     }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = virtualStart)
-    var autoScrollSuspended by remember { mutableStateOf(false) }
 
     val currentPage by remember(banners.size) {
         derivedStateOf {
@@ -715,18 +727,14 @@ private fun BannerCarousel(
         }
     }
 
-    // 用户手动滑动后暂停 8 秒自动轮播
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) {
-            autoScrollSuspended = true
-        } else if (autoScrollSuspended) {
-            delay(8000)
-            autoScrollSuspended = false
-        }
-    }
-
-    LaunchedEffect(banners.size, autoScrollSuspended) {
-        if (banners.size <= 1 || autoScrollSuspended) return@LaunchedEffect
+    /*
+     * 自动轮播：独立循环，不监听 isScrollInProgress。
+     * 旧写法在滚动开始时把 suspended 置真，导致 LaunchedEffect 的 key 变化、
+     * 正在跑的 animateScrollToItem 被取消，于是列表停在半页位置
+     * （表现为「左边的卡被裁、右边的卡露一角」）。
+     */
+    LaunchedEffect(banners.size) {
+        if (banners.size <= 1) return@LaunchedEffect
         while (true) {
             delay(5000)
             runCatching { listState.animateScrollToItem(listState.firstVisibleItemIndex + 1) }
@@ -743,6 +751,30 @@ private fun BannerCarousel(
         val cardWidth = maxWidth * cardWidthRatio
         // 每页占满视口宽、卡片在页内居中，翻页后左右留白始终相等
         val sideInset = (maxWidth - cardWidth) / 2
+        val pageWidthPx = with(LocalDensity.current) { maxWidth.toPx() }
+
+        /*
+         * 停止滚动后兜底吸附到整页。
+         * 原因：首帧图未加载时卡片会被重测，snap 的目标随之偏移，
+         * 列表可能停在半页位置（左边的卡被裁、右边的卡露一角）。
+         * 这里每次滚动停止都检查偏移，不在整页就吸到最近一页。
+         */
+        LaunchedEffect(listState, pageWidthPx) {
+            snapshotFlow { listState.isScrollInProgress }
+                .filter { !it }
+                .collect {
+                    val offset = listState.firstVisibleItemScrollOffset
+                    if (offset > 2) {
+                        val target = if (offset > pageWidthPx / 2) {
+                            listState.firstVisibleItemIndex + 1
+                        } else {
+                            listState.firstVisibleItemIndex
+                        }
+                        listState.animateScrollToItem(target)
+                    }
+                }
+        }
+
         LazyRow(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -757,7 +789,7 @@ private fun BannerCarousel(
                     // 页宽 = 视口宽，卡片靠左右 padding 居中；snap 以整页为单位
                     // 横向无界约束下 fillMaxWidth 无效，显式给页宽 = 视口宽
                     modifier = Modifier
-                        .width(maxWidth)
+                        .fillParentMaxWidth()
                         .padding(horizontal = sideInset)
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(16.dp))

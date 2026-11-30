@@ -188,7 +188,8 @@ data class AxingAnswer(
 )
 
 sealed interface AxingMessage {
-    data class User(val text: String, val imageUri: String? = null) : AxingMessage
+    /** [images] 最多 3 张，与后端 `/agent/chat` 的 MAX_CHAT_IMAGES 对齐 */
+    data class User(val text: String, val images: List<String> = emptyList()) : AxingMessage
     data class Assistant(val answer: AxingAnswer) : AxingMessage
 
     /** 请求失败：保留错误原因，页面提供重试 */
