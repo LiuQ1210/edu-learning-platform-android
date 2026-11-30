@@ -36,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -53,10 +54,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -85,6 +91,12 @@ import java.util.Locale
 /** 每看这么多条视频，插入一屏激励广告入口 */
 private const val AD_INTERVAL_VIDEOS = 5
 
+/** 刷到广告页后，自动拉起激励视频前的倒计时秒数 */
+private const val AUTO_PLAY_COUNTDOWN_SECONDS = 3
+
+/** 自动播前等待广告库存的最长时间；超时就退回手动点击，避免一直卡在广告页 */
+private const val AUTO_PLAY_READY_TIMEOUT_MS = 5_000L
+
 /** 短视频流的分页内容：视频页 or 激励广告入口页 */
 private sealed interface FeedItem {
     data class Video(val course: CourseDto) : FeedItem
@@ -108,6 +120,9 @@ fun VideoScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val taskProgress by viewModel.taskProgress.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    // 用户主动“跳过”的广告页不再自动播；滑回来也不弹，但手动按钮仍然可用
+    val skippedAdPages = remember { mutableStateListOf<Int>() }
 
     // 点赞/收藏/分享失败都会写 message，必须在画面上可见（黑底视频流里没有别的位置）
     LaunchedEffect(uiState.message) {
@@ -189,7 +204,16 @@ fun VideoScreen(
                     when (val item = feedItems.getOrNull(page)) {
                         is FeedItem.Ad -> VideoRewardAdPage(
                             isActive = page == pagerState.currentPage,
+                            isSettled = page == pagerState.settledPage,
+                            autoPlayAllowed = page !in skippedAdPages,
                             progress = taskProgress,
+                            onSkip = {
+                                if (page !in skippedAdPages) skippedAdPages.add(page)
+                                scope.launch {
+                                    val target = (page + 1).coerceAtMost(feedItems.lastIndex)
+                                    if (target > page) pagerState.animateScrollToPage(target)
+                                }
+                            },
                             onClaim = viewModel::claimAdReward
                         )
                         is FeedItem.Video -> {
@@ -240,31 +264,111 @@ fun VideoScreen(
 }
 
 /**
- * 短视频流里的激励广告入口页。
+ * 短视频流里的激励广告页。
  *
- * 激励视频不允许自动播放，所以这里只放一个入口：用户点按钮才拉起全屏广告，
- * 完整看完（SDK onReward）后由 ViewModel 调服务端领分；中途关闭不发分。
- * 不点也没关系，直接上滑就能继续看视频。
+ * 页面停稳后自动倒计时拉取全屏激励视频：倒计时期间上滑离开、或点“跳过”，
+ * 都会取消本次自动播放；加载失败/提前关闭时退回手动按钮。
+ * 只有完整看完（SDK onReward）才由 ViewModel 调服务端领分，中途关闭不发分。
  */
 @Composable
 private fun VideoRewardAdPage(
     isActive: Boolean,
+    isSettled: Boolean,
+    autoPlayAllowed: Boolean,
     progress: DailyTaskProgress,
+    onSkip: () -> Unit,
     onClaim: (adId: String, seconds: Int) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var playing by remember { mutableStateOf(false) }
+    var countdown by remember { mutableStateOf(0) }
+    var autoPlayed by remember { mutableStateOf(false) }
+    var skipped by remember { mutableStateOf(false) }
+    var outcome by remember { mutableStateOf<TakuAds.RewardOutcome?>(null) }
+
+    // 后台/锁屏时不要倒计时，更不能把全屏广告拉到后台去
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var resumed by remember {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> resumed = true
+                Lifecycle.Event.ON_PAUSE -> resumed = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     // 只在这一页真正被看到时准备广告，相邻预加载页不提前请求
     LaunchedEffect(isActive) {
         if (isActive) TakuAds.ensureRewardLoaded(context)
     }
 
+    suspend fun playRewardAndClaim() {
+        val activity = context.findActivity() ?: return
+        outcome = null
+        val result = TakuAds.playReward(activity)
+        outcome = result
+        if (result is TakuAds.RewardOutcome.Completed) {
+            onClaim(result.showId, result.seconds)
+        }
+    }
+
+    // 停稳且前台时倒计时自动拉起；滑走/切后台会直接取消本 effect
+    LaunchedEffect(isSettled, resumed) {
+        if (!isSettled || !resumed) {
+            countdown = 0
+            return@LaunchedEffect
+        }
+        if (!autoPlayAllowed || autoPlayed || playing || skipped || progress.adReachedLimit) {
+            return@LaunchedEffect
+        }
+
+        // 等库存；等待期间滑走/跳过/切后台都能取消
+        val readyNow = withTimeoutOrNull(AUTO_PLAY_READY_TIMEOUT_MS) {
+            while (!TakuAds.rewardReady && !TakuAds.rewardFailed && !skipped) delay(50)
+            TakuAds.rewardReady
+        } ?: false
+        if (!readyNow || !isSettled || !resumed || skipped) return@LaunchedEffect
+
+        for (remaining in AUTO_PLAY_COUNTDOWN_SECONDS downTo 1) {
+            if (!isSettled || !resumed || skipped) return@LaunchedEffect
+            countdown = remaining
+            delay(1_000)
+        }
+        countdown = 0
+        if (!isSettled || !resumed || skipped || autoPlayed || context.findActivity() == null) {
+            return@LaunchedEffect
+        }
+
+        autoPlayed = true
+        playing = true
+        // 播放放到组合作用域里：广告 Activity 盖上来会让当前页 ON_PAUSE，
+        // 不能因此把等待播放结果的协程取消掉，否则会出现“看完不发分”。
+        scope.launch {
+            try {
+                playRewardAndClaim()
+            } finally {
+                playing = false
+            }
+        }
+    }
+
     val reachedLimit = progress.adReachedLimit
     val ready = TakuAds.rewardReady
-    val loading = TakuAds.rewardLoading
     val failed = TakuAds.rewardFailed
+    val skipSuppressed = skipped || !autoPlayAllowed
+    val currentOutcome = outcome
+    val completed = currentOutcome is TakuAds.RewardOutcome.Completed
+    val closedEarly = currentOutcome is TakuAds.RewardOutcome.ClosedEarly
+    val failedOutcome = currentOutcome is TakuAds.RewardOutcome.NotReady ||
+        currentOutcome is TakuAds.RewardOutcome.ShowFailed ||
+        currentOutcome is TakuAds.RewardOutcome.NotConfigured
 
     Box(
         modifier = Modifier
@@ -290,7 +394,13 @@ private fun VideoRewardAdPage(
 
             Spacer(Modifier.height(22.dp))
             Text(
-                text = if (reachedLimit) "今日广告任务已完成" else "看广告得积分",
+                text = when {
+                    reachedLimit -> "今日广告任务已完成"
+                    playing -> "广告播放中…"
+                    countdown > 0 -> "广告即将自动播放"
+                    completed -> "广告已看完"
+                    else -> "看广告得积分"
+                },
                 color = Color.White,
                 fontSize = 22.sp,
                 fontWeight = FontWeight.Bold
@@ -304,10 +414,26 @@ private fun VideoRewardAdPage(
             )
             Spacer(Modifier.height(12.dp))
             Text(
-                text = if (reachedLimit) {
-                    "每天最多 ${TaskCenterRules.AD_DAILY_LIMIT} 条广告任务，明天再来吧"
-                } else {
-                    "完整观看一条广告即可获得积分\n今日还可观看 ${progress.remainingAdCount}/${TaskCenterRules.AD_DAILY_LIMIT} 条"
+                text = when {
+                    reachedLimit ->
+                        "每天最多 ${TaskCenterRules.AD_DAILY_LIMIT} 条广告任务，明天再来吧"
+                    playing ->
+                        "请完整观看广告，中途关闭无法获得积分"
+                    countdown > 0 ->
+                        "上滑或点「跳过」可取消本次广告"
+                    completed ->
+                        "广告已看完，上滑继续看视频"
+                    closedEarly ->
+                        "完整观看广告才能获得积分"
+                    failedOutcome ->
+                        "暂时没有可用广告，稍后再试或上滑继续"
+                    failed ->
+                        "暂时没有可用广告，点击按钮重试或上滑继续"
+                    skipSuppressed ->
+                        "已跳过本次广告，上滑继续看视频"
+                    else ->
+                        "完整观看一条广告即可获得积分\n" +
+                            "今日还可观看 ${progress.remainingAdCount}/${TaskCenterRules.AD_DAILY_LIMIT} 条"
                 },
                 color = Color.White.copy(alpha = 0.72f),
                 fontSize = 13.sp,
@@ -317,45 +443,69 @@ private fun VideoRewardAdPage(
 
             if (!reachedLimit) {
                 Spacer(Modifier.height(28.dp))
-                Button(
-                    onClick = {
-                        if (playing) return@Button
-                        val activity = context.findActivity() ?: return@Button
-                        playing = true
-                        scope.launch {
-                            try {
-                                when (val outcome = TakuAds.playReward(activity)) {
-                                    is TakuAds.RewardOutcome.Completed ->
-                                        onClaim(outcome.showId, outcome.seconds)
-                                    TakuAds.RewardOutcome.NotReady ->
-                                        TakuAds.ensureRewardLoaded(context)
-                                    else -> Unit
-                                }
-                            } finally {
-                                playing = false
-                            }
-                        }
-                    },
-                    enabled = !playing && (ready || failed),
-                    shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFFFFC107),
-                        contentColor = Color(0xFF1B1B1F),
-                        disabledContainerColor = Color.White.copy(alpha = 0.14f),
-                        disabledContentColor = Color.White.copy(alpha = 0.65f)
-                    ),
-                    modifier = Modifier.height(46.dp)
-                ) {
+                if (countdown > 0) {
                     Text(
-                        text = when {
-                            playing -> "广告播放中…"
-                            ready -> "观看广告 +${TaskCenterRules.AD_REWARD} 积分"
-                            failed -> "重新加载广告"
-                            else -> "广告加载中…"
-                        },
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold
+                        text = "广告将在 $countdown 秒后自动播放",
+                        color = Color(0xFFFFD75E),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center
                     )
+                    Spacer(Modifier.height(4.dp))
+                    TextButton(
+                        onClick = {
+                            skipped = true
+                            countdown = 0
+                            onSkip()
+                        }
+                    ) {
+                        Text(
+                            text = "跳过",
+                            color = Color.White.copy(alpha = 0.75f),
+                            fontSize = 14.sp
+                        )
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            if (playing) return@Button
+                            if (context.findActivity() == null) return@Button
+                            skipped = false
+                            autoPlayed = true
+                            playing = true
+                            scope.launch {
+                                try {
+                                    playRewardAndClaim()
+                                } finally {
+                                    playing = false
+                                }
+                            }
+                        },
+                        enabled = !playing && (ready || failed),
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFFFC107),
+                            contentColor = Color(0xFF1B1B1F),
+                            disabledContainerColor = Color.White.copy(alpha = 0.14f),
+                            disabledContentColor = Color.White.copy(alpha = 0.65f)
+                        ),
+                        modifier = Modifier.height(46.dp)
+                    ) {
+                        Text(
+                            text = when {
+                                playing -> "广告播放中…"
+                                ready -> when {
+                                    completed -> "再看一条 +${TaskCenterRules.AD_REWARD} 积分"
+                                    closedEarly -> "重新观看 +${TaskCenterRules.AD_REWARD} 积分"
+                                    else -> "观看广告 +${TaskCenterRules.AD_REWARD} 积分"
+                                }
+                                failed -> "重新加载广告"
+                                else -> "广告加载中…"
+                            },
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
 
@@ -364,10 +514,13 @@ private fun VideoRewardAdPage(
                 text = when {
                     reachedLimit -> "上滑继续看视频"
                     playing -> "请完整观看广告，中途关闭无法获得积分"
-                    ready -> "点击按钮观看广告，上滑可跳过"
-                    failed -> "暂时没有可用广告，稍后再试或上滑继续"
-                    loading -> "广告加载中，请稍候…"
-                    else -> "上滑继续看视频"
+                    countdown > 0 -> "上滑或点「跳过」可取消自动播放"
+                    completed -> "广告已看完，积分结果见提示"
+                    failedOutcome -> "暂时没有可用广告，稍后再试或上滑继续"
+                    failed -> "暂时没有可用广告，点击按钮重试或上滑继续"
+                    skipSuppressed -> "本次广告已跳过，上滑继续看视频"
+                    ready -> "广告就绪，点击可立即观看"
+                    else -> "广告加载中，请稍候…"
                 },
                 color = Color(0xFF7A8699),
                 fontSize = 12.sp,
