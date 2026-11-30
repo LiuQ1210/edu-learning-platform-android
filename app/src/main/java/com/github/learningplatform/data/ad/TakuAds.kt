@@ -341,10 +341,28 @@ object TakuAds {
      */
     fun ensureRewardLoaded(context: Context) {
         if (!rewardConfigured) return
-        if (rewardAd != null || rewardLoading) return
+
+        // 已有库存且仍可展示时直接复用。
+        // 不能只看 rewardAd != null：广告过期/被消费后对象还在，但 isAdReady() 已经是 false，
+        // 这时直接 return 会永远换不了新库存（表现为按钮一直“加载中”或一直 NotReady）。
+        val current = rewardAd
+        if (current != null) {
+            if (runCatching { current.isAdReady() }.getOrDefault(false)) {
+                rewardReady = true
+                return
+            }
+            // 对象已创建、loaded 回调还没回来：正在加载，不要重复请求
+            if (rewardLoading) return
+            rewardAd = null
+            rewardReady = false
+            runCatching { current.destroyAd() }
+            log("激励视频库存已失效，重新加载")
+        }
+        if (rewardLoading) return
 
         val appContext = context.applicationContext
         rewardLoading = true
+        rewardReady = false
         rewardFailed = false
 
         val ad = ATRewardVideoAd(appContext, BuildConfig.TAKU_REWARD_PLACEMENT_ID)
