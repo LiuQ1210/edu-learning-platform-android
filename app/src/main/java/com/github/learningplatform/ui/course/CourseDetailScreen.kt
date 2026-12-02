@@ -19,7 +19,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -36,7 +35,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -239,12 +237,7 @@ fun CourseDetailScreen(
                         0 -> catalogSection(detail.chapters, highlightLessonId, onOpenPlayer = { lesson ->
                             onOpenPlayer(courseId, lesson.lessonId)
                         })
-                        else -> ratingSection(
-                            myScore = uiState.myScore,
-                            ratings = uiState.ratings,
-                            onRate = viewModel::rate,
-                            onDelete = viewModel::deleteMyRating
-                        )
+                        else -> ratingSection(uiState.myScore, uiState.ratings, viewModel::rate)
                     }
                     }
                 }
@@ -448,8 +441,7 @@ private fun LessonRow(
 private fun androidx.compose.foundation.lazy.LazyListScope.ratingSection(
     myScore: Double,
     ratings: List<com.github.learningplatform.data.remote.dto.RatingDto>,
-    onRate: (Double, String) -> Unit,
-    onDelete: () -> Unit
+    onRate: (Double, String) -> Unit
 ) {
     item {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -464,16 +456,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.ratingSection(
             var comment by remember { mutableStateOf("") }
             // 点星星只选中，点发布才提交
             var draftScore by remember { mutableStateOf(0) }
-            var showDeleteConfirm by remember { mutableStateOf(false) }
             val effectiveScore = if (draftScore > 0) draftScore else myScore.toInt()
-
-            // 删除成功后后端 myScore 归零，清掉本地草稿，避免把旧文字带到下一次评分
-            LaunchedEffect(myScore) {
-                if (myScore <= 0) {
-                    comment = ""
-                    draftScore = 0
-                }
-            }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 // 后端 rating/add|update 的 score 是整数（1-5 星），不再提供 0.5 星档位
                 items((1..5).toList(), key = { it }) { score ->
@@ -513,43 +496,15 @@ private fun androidx.compose.foundation.lazy.LazyListScope.ratingSection(
                 ) { Text("发布") }
             }
             Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = if (myScore > 0) {
-                        "已评分 ${myScore.toInt()} 星，点击其他星级可修改"
-                    } else {
-                        "点击星级提交评分（1-5 星，评价可选）"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextHint,
-                    modifier = Modifier.weight(1f)
-                )
-                if (myScore > 0) {
-                    OutlinedButton(
-                        onClick = { showDeleteConfirm = true },
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text("删除评价", style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
-
-            if (showDeleteConfirm) {
-                AlertDialog(
-                    onDismissRequest = { showDeleteConfirm = false },
-                    title = { Text("删除评价") },
-                    text = { Text("删除后星级和文字评价会一起消失，课程平均分和评价人数也会更新。确定删除吗？") },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            showDeleteConfirm = false
-                            onDelete()
-                        }) { Text("删除") }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { showDeleteConfirm = false }) { Text("取消") }
-                    }
-                )
-            }
+            Text(
+                text = if (myScore > 0) {
+                    "已评分 ${myScore.toInt()} 星，点击其他星级可修改"
+                } else {
+                    "点击星级提交评分（1-5 星，评价可选）"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = TextHint
+            )
         }
     }
     // 评分列表

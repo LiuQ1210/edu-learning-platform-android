@@ -2,8 +2,6 @@ package com.github.learningplatform.data.remote
 
 import kotlinx.serialization.json.JsonObject
 import retrofit2.Response
-import retrofit2.http.Field
-import retrofit2.http.FormUrlEncoded
 import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.Query
@@ -30,13 +28,6 @@ interface RatingApi {
         @Query("courseId") courseId: Long,
         @Query("score") score: Int,
         @Query("content") content: String? = null
-    ): Response<JsonObject>
-
-    /** 删除自己的评价：星级和文字一起删除，删除后可重新评分 */
-    @FormUrlEncoded
-    @POST("api/v1/rating/remove")
-    suspend fun removeRating(
-        @Field("courseId") courseId: Long
     ): Response<JsonObject>
 
     /** 查询评分：我的评分 + 课程平均分 + 评分人数 */
