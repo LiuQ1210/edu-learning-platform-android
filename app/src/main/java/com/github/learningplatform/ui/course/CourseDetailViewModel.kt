@@ -240,6 +240,38 @@ class CourseDetailViewModel @Inject constructor(
         }
     }
 
+    /**
+     * 删除自己的评价：后端整行删除（星级+文字），课程平均分/评分人数同步减少。
+     * 删除成功后 myScore 归零，用户可以重新评分。
+     */
+    fun deleteMyRating() {
+        if (_uiState.value.myScore <= 0) {
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val result = ratingRepository.removeRating(courseId)
+                val newRatings = runCatching {
+                    ratingRepository.getRatingList(courseId)
+                }.getOrDefault(emptyList())
+                val detail = _uiState.value.detail
+                _uiState.value = _uiState.value.copy(
+                    myScore = 0.0,
+                    ratings = newRatings,
+                    detail = detail?.copy(
+                        averageScore = result.averageScore,
+                        ratingCount = result.ratingCount
+                    ),
+                    message = "评价已删除，可以重新评分"
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _uiState.value = _uiState.value.copy(message = e.readableMessage())
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- 评论
 
     fun loadComments() {

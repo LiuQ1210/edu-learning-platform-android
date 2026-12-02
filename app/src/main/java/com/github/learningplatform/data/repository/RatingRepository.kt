@@ -46,6 +46,15 @@ class RatingRepository @Inject constructor(
         )
     }
 
+    /** 删除自己的评价（星级和文字一起删） */
+    suspend fun removeRating(courseId: Long): RatingResultDto {
+        val data = ratingApi.removeRating(courseId).okBody().payload()
+        return RatingResultDto(
+            averageScore = data.double("avgScore"),
+            ratingCount = data.int("ratingCount")
+        )
+    }
+
     /**
      * 查询评分信息：myScore / avgScore / ratingCount。
      *
