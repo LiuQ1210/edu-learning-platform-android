@@ -111,7 +111,8 @@ fun CommunityScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(pageGradientBrush(strong = false, theme = "community")),
-                    contentPadding = PaddingValues(bottom = 88.dp)
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 88.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(uiState.articles.take(3), key = { it.articleId }) { article ->
                         ArticleCard(
@@ -125,7 +126,7 @@ fun CommunityScreen(
                     item {
                         TakuNativeAdCard(
                             placementId = BuildConfig.TAKU_COMMUNITY_NATIVE_PLACEMENT_ID,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            modifier = Modifier.padding(horizontal = 16.dp)
                         )
                     }
 

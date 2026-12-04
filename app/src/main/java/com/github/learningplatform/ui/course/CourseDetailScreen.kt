@@ -1,10 +1,13 @@
 package com.github.learningplatform.ui.course
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,13 +15,16 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -35,25 +41,41 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.gestures.detectDragGestures
+import kotlin.math.roundToInt
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.github.learningplatform.data.remote.dto.CourseChapterDto
 import com.github.learningplatform.data.remote.dto.CourseLessonDto
-import com.github.learningplatform.ui.axing.AxingCourseEntryCard
+import com.github.learningplatform.domain.model.CoursePublisher
+import com.github.learningplatform.ui.axing.AxingFloatingEntry
+import com.github.learningplatform.ui.common.Avatar
 import com.github.learningplatform.ui.common.EmptyState
 import com.github.learningplatform.ui.common.ErrorState
 import com.github.learningplatform.ui.common.LoadingState
@@ -71,6 +93,7 @@ import com.github.learningplatform.ui.theme.Primary
 import com.github.learningplatform.ui.theme.TextHint
 import com.github.learningplatform.ui.theme.TextPrimary
 import com.github.learningplatform.ui.theme.TextSecondary
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 /**
@@ -88,14 +111,36 @@ fun CourseDetailScreen(
     onBack: () -> Unit,
     onOpenPlayer: (Long, Long?) -> Unit,
     onOpenAxing: (Long, String) -> Unit,
+    /** 点发布者卡片进其个人主页：userId + 是否本人 */
+    onOpenPublisher: (Long, Boolean) -> Unit,
+    /** 加入购物车成功后跳到购物车结算 */
+    onOpenCart: () -> Unit = {},
     viewModel: CourseDetailViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val highlightLessonId = remember { LessonHighlightBus.highlightLessonId.also { LessonHighlightBus.highlightLessonId = null } }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    // 点到「需购买」的课时才弹购买提示，不打断浏览
+    var purchasePrompt by remember { mutableStateOf(false) }
+    // 退出免费课程前的二次确认
+    var quitPrompt by remember { mutableStateOf(false) }
 
     LaunchedEffect(courseId) { viewModel.load(courseId) }
+
+    // 从发布者主页返回时回读一次关注态（首次 ON_RESUME 由 load 负责，跳过避免重复请求）
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var resumedOnce by remember { mutableStateOf(false) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                if (resumedOnce) viewModel.refreshPublisher() else resumedOnce = true
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     // 从通知点进来时自动滚动到包含高亮课的章节
     LaunchedEffect(highlightLessonId, uiState.detail) {
@@ -119,14 +164,36 @@ fun CourseDetailScreen(
     }
 
     LaunchedEffect(uiState.message) {
-        uiState.message?.let {
-            snackbarHostState.showSnackbar(it)
-            viewModel.consumeMessage()
-        }
+        // 先消费再展示：中途离开页面时 message 不会残留，返回后不会被重复弹一次
+        val text = uiState.message ?: return@LaunchedEffect
+        viewModel.consumeMessage()
+        snackbarHostState.showSnackbar(text)
     }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) }
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        // 底部主操作：免费课直接加入；付费课先弹确认框，确认后下单 + 模拟支付
+        bottomBar = {
+            val d = uiState.detail
+            if (d != null && !uiState.isLoading) {
+                val free = isFreeCourse(d.price, d.isFree == 1)
+                CourseBottomBar(
+                    joined = d.isJoined,
+                    isFree = free,
+                    playable = d.chapters.any { it.lessons.isNotEmpty() } || d.lessons.isNotEmpty(),
+                    busy = uiState.purchasing || uiState.joining,
+                    cartBusy = uiState.cartAdding,
+                    onJoin = { if (free) viewModel.purchase() else viewModel.addToCart(onOpenCart) },
+                    onQuit = { quitPrompt = true },
+                    onPlay = {
+                        onOpenPlayer(
+                            courseId,
+                            (d.chapters.flatMap { it.lessons } + d.lessons).firstOrNull()?.lessonId
+                        )
+                    }
+                )
+            }
+        }
     ) { padding ->
         val m = Modifier
             .padding(padding)
@@ -143,12 +210,20 @@ fun CourseDetailScreen(
             uiState.detail == null -> EmptyState(message = "课程不存在", modifier = m)
             else -> {
                 val detail = uiState.detail!!
+                // 前两个视频可免费试看（按章节顺序，整门课一起数），其余需要购买
+                val previewLessonIds = remember(detail.chapters) {
+                    detail.chapters.flatMap { it.lessons }.take(2).map { it.lessonId }.toSet()
+                }
                 // 【任务④：下拉强制回源】内容外层包 Material3 下拉刷新手势：
                 // 下拉触发 viewModel.refresh()（forceRefresh=true，跳过缓存直接回源并覆盖缓存）。
+                // 外层 Box 只为承载可拖拽的阿星浮标，列表本身仍由 PullToRefreshBox 包裹。
+                Box(modifier = m) {
                 PullToRefreshBox(
                     isRefreshing = uiState.isRefreshing,
                     onRefresh = viewModel::refresh,
-                    modifier = m.background(pageGradientBrush(strong = true))
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(pageGradientBrush(strong = true))
                 ) {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
@@ -208,11 +283,22 @@ fun CourseDetailScreen(
                         )
                     }
 
-                    // 阿星入口：带着课程上下文进入助手
-                    item {
-                        AxingCourseEntryCard(
-                            onClick = { onOpenAxing(courseId, detail.title) },
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                    // 发布者：后端 publicProfile（昵称/头像/简介/粉丝）+ 已发布课程数；点击进个人主页
+                    item(key = "publisher-${detail.authorId}") {
+                        PublisherSection(
+                            publisher = uiState.publisher,
+                            fallbackName = detail.authorName,
+                            submitting = uiState.followSubmitting,
+                            onFollow = viewModel::togglePublisherFollow,
+                            onOpen = {
+                                val publisherId = uiState.publisher?.userId ?: detail.authorId
+                                if (publisherId > 0) {
+                                    onOpenPublisher(
+                                        publisherId,
+                                        uiState.publisher?.isSelf == true
+                                    )
+                                }
+                            }
                         )
                     }
 
@@ -234,14 +320,76 @@ fun CourseDetailScreen(
                     item { CourseTabs(selected = uiState.tab, onSelect = viewModel::selectTab) }
 
                     when (uiState.tab) {
-                        0 -> catalogSection(detail.chapters, highlightLessonId, onOpenPlayer = { lesson ->
-                            onOpenPlayer(courseId, lesson.lessonId)
-                        })
-                        else -> ratingSection(uiState.myScore, uiState.ratings, viewModel::rate)
+                        0 -> catalogSection(
+                            chapters = detail.chapters,
+                            highlightLessonId = highlightLessonId,
+                            previewLessonIds = previewLessonIds,
+                            freeCourse = coursePriceOf(detail) == null,
+                            joined = detail.isJoined,
+                            onOpenPlayer = { lesson -> onOpenPlayer(courseId, lesson.lessonId) },
+                            onLockedLesson = { purchasePrompt = true }
+                        )
+                        else -> ratingSection(
+                            myScore = uiState.myScore,
+                            myUserId = uiState.myUserId,
+                            ratings = uiState.ratings,
+                            ratingTotal = uiState.ratingTotal,
+                            myRatingContent = uiState.myRatingContent,
+                            onRate = viewModel::rate,
+                            onDelete = viewModel::deleteMyRating
+                        )
                     }
                     }
                 }
+                // 小号阿星浮标：可拖到页面任意位置，点击带课程上下文进助手
+                DraggableAxingEntry(
+                    onClick = { onOpenAxing(courseId, detail.title) }
+                )
+                }
             }
+        }
+    }
+
+    // 解锁：免费课走后端 join，付费课走 order/create + order/mock-pay
+    uiState.detail?.let { detail ->
+        if (purchasePrompt && !detail.isJoined) {
+            CoursePurchaseDialog(
+                courseTitle = detail.title,
+                price = coursePriceOf(detail),
+                onDismiss = { purchasePrompt = false },
+                onBuy = {
+                    // 关掉弹窗，结果用 snackbar 反馈（成功 / 后端错误）
+                    purchasePrompt = false
+                    viewModel.purchase()
+                }
+            )
+        }
+        // 退出学习：仅免费/已加入课程开放；付费已购课后端会拒绝，前端不展示入口
+        val freeCourse = isFreeCourse(detail.price, detail.isFree == 1)
+        if (quitPrompt && detail.isJoined && freeCourse) {
+            AlertDialog(
+                onDismissRequest = { quitPrompt = false },
+                title = { Text("退出课程") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("退出后将移出「我的课程/学习数据」，已看进度会保留，重新加入可继续。")
+                        Text(
+                            "确认退出《${detail.title}》？",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        quitPrompt = false
+                        viewModel.quitCourse()
+                    }) { Text("退出", color = PreviewPink) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { quitPrompt = false }) { Text("再想想") }
+                }
+            )
         }
     }
 }
@@ -299,25 +447,42 @@ private fun CourseHeader(
         Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             VideoTypeBadge(detail.videoType)
-            if (detail.isFree == 1) {
+            val price = coursePriceOf(detail)
+            // 已购/已加入的课不再显示价格或「免费」，避免让人误以为还要再买一次
+            if (detail.isJoined) {
+                Text(
+                    text = "已加入",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TextHint,
+                    fontWeight = FontWeight.Medium
+                )
+            } else if (price == null) {
                 Text(
                     text = "免费",
                     style = MaterialTheme.typography.labelMedium,
                     color = Primary,
                     fontWeight = FontWeight.SemiBold
                 )
+            } else {
+                Text(
+                    text = "¥${formatCoursePrice(price)}",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = PreviewPink,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
         Spacer(Modifier.height(10.dp))
         MetaText(
-            text = String.format(
-                Locale.CHINA,
-                "%.1f 分 · %d 人评价 · %s 人观看过",
-                detail.averageScore,
-                detail.ratingCount,
-                // viewCount 来自后端 learning_course.view_count（真实阅读数）
-                formatCount(detail.viewCount)
-            )
+            text = buildString {
+                if (detail.ratingCount > 0) {
+                    append(String.format(Locale.CHINA, "%.1f 分", detail.averageScore))
+                } else {
+                    append("暂无评分")
+                }
+                append(" · ").append(detail.ratingCount).append(" 人评价 · ")
+                append(formatCount(detail.viewCount)).append(" 人观看过")
+            }
         )
     }
 }
@@ -342,15 +507,28 @@ private fun CourseTabs(selected: Int, onSelect: (Int) -> Unit) {
 private fun androidx.compose.foundation.lazy.LazyListScope.catalogSection(
     chapters: List<CourseChapterDto>,
     highlightLessonId: Long? = null,
-    onOpenPlayer: (CourseLessonDto) -> Unit
+    previewLessonIds: Set<Long> = emptySet(),
+    freeCourse: Boolean = false,
+    /** 已购/已加入：整门可看，不再出现「试看」与锁 */
+    joined: Boolean = false,
+    onOpenPlayer: (CourseLessonDto) -> Unit,
+    onLockedLesson: () -> Unit
 ) {
     if (chapters.isEmpty()) {
         item { EmptyState(message = "暂无章节", modifier = Modifier.height(200.dp)) }
-        return
-    }
-    chapters.forEach { chapter ->
-        item(key = "chapter-${chapter.chapterId}") {
-            ChapterBlock(chapter = chapter, highlightLessonId = highlightLessonId, onOpenPlayer = onOpenPlayer)
+    } else {
+        chapters.forEach { chapter ->
+            item(key = "chapter-${chapter.chapterId}") {
+                ChapterBlock(
+                    chapter = chapter,
+                    highlightLessonId = highlightLessonId,
+                    previewLessonIds = previewLessonIds,
+                    freeCourse = freeCourse,
+                    joined = joined,
+                    onOpenPlayer = onOpenPlayer,
+                    onLockedLesson = onLockedLesson
+                )
+            }
         }
     }
 }
@@ -359,7 +537,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.catalogSection(
 private fun ChapterBlock(
     chapter: CourseChapterDto,
     highlightLessonId: Long? = null,
-    onOpenPlayer: (CourseLessonDto) -> Unit
+    previewLessonIds: Set<Long> = emptySet(),
+    freeCourse: Boolean = false,
+    joined: Boolean = false,
+    onOpenPlayer: (CourseLessonDto) -> Unit,
+    onLockedLesson: () -> Unit
 ) {
     var expanded by remember { mutableStateOf(true) }
 
@@ -390,7 +572,17 @@ private fun ChapterBlock(
 
         if (expanded) {
             chapter.lessons.forEach { lesson ->
-                LessonRow(lesson = lesson, highlighted = lesson.lessonId == highlightLessonId, onOpenPlayer = onOpenPlayer)
+                // 免费课整门可看，不打「试看」；已购/已加入同理整门解锁
+                val unlocked = freeCourse || joined
+                val previewable = lesson.isFree == 1 || previewLessonIds.contains(lesson.lessonId)
+                LessonRow(
+                    lesson = lesson,
+                    preview = !unlocked && previewable,
+                    locked = !unlocked && !previewable,
+                    highlighted = lesson.lessonId == highlightLessonId,
+                    onOpenPlayer = onOpenPlayer,
+                    onLockedLesson = onLockedLesson
+                )
                 HorizontalDivider(color = Divider, modifier = Modifier.padding(start = 16.dp))
             }
         }
@@ -400,84 +592,363 @@ private fun ChapterBlock(
 @Composable
 private fun LessonRow(
     lesson: CourseLessonDto,
+    preview: Boolean,
+    locked: Boolean,
     highlighted: Boolean = false,
-    onOpenPlayer: (CourseLessonDto) -> Unit
+    onOpenPlayer: (CourseLessonDto) -> Unit,
+    onLockedLesson: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onOpenPlayer(lesson) }
+            .clickable { if (locked) onLockedLesson() else onOpenPlayer(lesson) }
             .background(if (highlighted) HighlightWash else Color.Transparent)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.Top
     ) {
         Icon(
-            NavIcons.Play,
-            contentDescription = null,
-            tint = if (lesson.isFree == 1) Primary else TextHint,
-            modifier = Modifier.size(18.dp)
+            if (locked) NavIcons.Lock else NavIcons.Play,
+            contentDescription = if (locked) "需购买" else null,
+            tint = if (locked) TextHint else Primary,
+            modifier = Modifier
+                .padding(top = 2.dp)
+                .size(18.dp)
         )
         Spacer(Modifier.width(10.dp))
-        Text(
-            text = lesson.title,
-            style = MaterialTheme.typography.bodyMedium,
-            color = TextPrimary,
-            modifier = Modifier.weight(1f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        if (lesson.isFinished == 1) {
-            Icon(NavIcons.Check, contentDescription = "已看完", tint = Primary, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = lesson.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (locked) TextSecondary else TextPrimary,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (lesson.isFinished == 1) {
+                    Icon(NavIcons.Check, contentDescription = "已看完", tint = Primary, modifier = Modifier.size(16.dp))
+                }
+                // 试看角标贴在标题行右上角；收费课时的同一位置换成锁图标
+                if (preview) {
+                    Spacer(Modifier.width(6.dp))
+                    PreviewTag()
+                } else if (locked) {
+                    Spacer(Modifier.width(6.dp))
+                    Icon(NavIcons.Lock, contentDescription = null, tint = TextHint, modifier = Modifier.size(14.dp))
+                }
+            }
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = formatDuration(lesson.duration),
+                style = MaterialTheme.typography.bodySmall,
+                color = TextHint
+            )
         }
-        Text(
-            text = formatDuration(lesson.duration),
-            style = MaterialTheme.typography.bodySmall,
-            color = TextHint
+    }
+}
+
+/** 粉色「试看」角标（参考图配色） */
+@Composable
+private fun PreviewTag() {
+    Text(
+        text = "试看",
+        color = Color.White,
+        fontSize = 10.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(PreviewPink)
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+    )
+}
+
+/**
+ * 详情页的小号阿星浮标：可拖拽到页面任意位置。
+ *
+ * 初始锚定右下角（与首页一致），拖动时以负向偏移移动并夹在容器内，
+ * 位置只存在本页的 remember 里，离开详情页后回到默认位置。
+ */
+/** 详情页阿星浮标的最近位置（相对默认右下角），离开页面再回来仍保持 */
+private var axingFloatingOffset: IntOffset? = null
+
+@Composable
+private fun DraggableAxingEntry(onClick: () -> Unit) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val density = LocalDensity.current
+        val endPadding = with(density) { 16.dp.roundToPx() }
+        val bottomPadding = with(density) { 24.dp.roundToPx() }
+        val safeMargin = with(density) { 8.dp.roundToPx() }
+        val fallbackW = with(density) { 56.dp.roundToPx() }
+        val fallbackH = with(density) { 66.dp.roundToPx() }
+        var entrySize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+        var dragX by remember { mutableStateOf(axingFloatingOffset?.x ?: 0) }
+        var dragY by remember { mutableStateOf(axingFloatingOffset?.y ?: 0) }
+        val dragOffset = IntOffset(dragX, dragY)
+        val entryW = entrySize.width.takeIf { it > 0 } ?: fallbackW
+        val entryH = entrySize.height.takeIf { it > 0 } ?: fallbackH
+        // 允许向左/向上拖到贴边为止
+        val minX = -(constraints.maxWidth - entryW - endPadding - safeMargin)
+        val minY = -(constraints.maxHeight - entryH - bottomPadding - safeMargin)
+        // 页面重建（如从阿星返回）后恢复并夹紧到当前可用范围
+        LaunchedEffect(minX, minY) {
+            dragX = dragX.coerceIn(minX, 0)
+            dragY = dragY.coerceIn(minY, 0)
+            axingFloatingOffset = IntOffset(dragX, dragY)
+        }
+        AxingFloatingEntry(
+            onClick = onClick,
+            compact = true,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 16.dp, bottom = 24.dp)
+                .offset { dragOffset }
+                .onSizeChanged { entrySize = it }
+                .pointerInput(minX, minY) {
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        dragX = (dragX + dragAmount.x.roundToInt()).coerceIn(minX, 0)
+                        dragY = (dragY + dragAmount.y.roundToInt()).coerceIn(minY, 0)
+                        axingFloatingOffset = IntOffset(dragX, dragY)
+                    }
+                }
         )
     }
 }
 
-private fun androidx.compose.foundation.lazy.LazyListScope.ratingSection(
-    myScore: Double,
-    ratings: List<com.github.learningplatform.data.remote.dto.RatingDto>,
-    onRate: (Double, String) -> Unit
+/**
+ * 发布者：头像 + 名称 + 粉丝/课程数 + 简介 + 关注按钮。
+ *
+ * 数据全部来自后端（publicProfile + 课程数 total）；[publisher] 为空说明公开资料
+ * 拉取失败，此时只显示课程自带的 authorName，不塞演示数据。
+ */
+@Composable
+private fun PublisherSection(
+    publisher: CoursePublisher?,
+    fallbackName: String,
+    submitting: Boolean,
+    onFollow: () -> Unit,
+    onOpen: () -> Unit
 ) {
-    item {
-        Column(modifier = Modifier.padding(16.dp)) {
+    val name = publisher?.name?.ifBlank { fallbackName } ?: fallbackName.ifBlank { "未知发布者" }
+    val following = publisher?.isFollowing == true
+    val fansText = publisher?.let { formatCount(it.fansCount) + "粉丝" } ?: ""
+    val courseCount = publisher?.courseCount ?: 0
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(surfaceWashBrush())
+            // 整卡片可点：进发布者个人主页（关注按钮自己消费点击，不会误跳）
+            .clickable(onClick = onOpen)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = "我的评价",
+                text = "发布者",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = TextPrimary
             )
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = "查看主页 ›",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextHint
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Avatar(
+                url = publisher?.avatarUrl.orEmpty(),
+                name = name,
+                size = 44.dp
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = name,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = listOf(fansText, "${courseCount}门课程")
+                        .filter { it.isNotBlank() }
+                        .joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextHint
+                )
+            }
+            // 自己的课程不显示关注按钮；关注态与粉丝数都以后端为准
+            if (publisher != null && !publisher.isSelf) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (following) MaterialTheme.colorScheme.surfaceVariant else Primary,
+                    border = if (following) BorderStroke(1.dp, Divider) else null,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable(enabled = !submitting) { onFollow() }
+                ) {
+                    Text(
+                        text = if (following) "已关注" else "+ 关注",
+                        color = if (following) TextSecondary else Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                    )
+                }
+            }
+        }
+        val bio = publisher?.bio.orEmpty()
+        if (bio.isNotBlank()) {
             Spacer(Modifier.height(8.dp))
-            // 评论文字输入（可选）
-            var comment by remember { mutableStateOf("") }
-            // 点星星只选中，点发布才提交
-            var draftScore by remember { mutableStateOf(0) }
-            val effectiveScore = if (draftScore > 0) draftScore else myScore.toInt()
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                // 后端 rating/add|update 的 score 是整数（1-5 星），不再提供 0.5 星档位
-                items((1..5).toList(), key = { it }) { score ->
-                    val selected = effectiveScore == score
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = if (selected) Primary else MaterialTheme.colorScheme.surface,
-                        border = androidx.compose.foundation.BorderStroke(
-                            1.dp,
-                            if (selected) Primary else Divider
-                        ),
-                        modifier = Modifier.clickable { draftScore = score }
-                    ) {
+            Text(
+                text = bio,
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+        }
+    }
+}
+
+/**
+ * 解锁课程提示：价格取自后端，免费课不下单、直接加入。
+ *
+ * 确认后：免费课 `course/{id}/join`；付费课 `order/create` + `order/mock-pay`。
+ */
+@Composable
+fun CoursePurchaseDialog(
+    courseTitle: String,
+    /** null = 免费课程 */
+    price: Double?,
+    onDismiss: () -> Unit,
+    onBuy: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Text(
+                text = if (price == null) "加入免费课程" else "购买课程",
+                fontWeight = FontWeight.SemiBold,
+                color = TextPrimary
+            )
+        },
+        text = {
+            Column {
+                Text(
+                    text = "《$courseTitle》",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextPrimary
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = if (price == null) "免费课程，加入后即可解锁全部视频。"
+                    else "前 2 个视频可免费试看，购买后解锁全部视频。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                if (price != null) {
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.Bottom) {
                         Text(
-                            text = "$score 星",
+                            text = "一口价  ",
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (selected) Color.White else TextSecondary,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                            color = TextSecondary
+                        )
+                        Text(
+                            text = "¥${formatCoursePrice(price)}",
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PreviewPink
                         )
                     }
                 }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onBuy) {
+                Text(
+                    text = if (price == null) "免费加入" else "立即购买",
+                    color = PreviewPink,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("再看看", color = TextHint)
+            }
+        }
+    )
+}
+
+private val PreviewPink = Color(0xFFF05B78)
+
+private fun androidx.compose.foundation.lazy.LazyListScope.ratingSection(
+    myScore: Double,
+    myUserId: Long,
+    ratings: List<com.github.learningplatform.data.remote.dto.RatingDto>,
+    ratingTotal: Int,
+    myRatingContent: String,
+    onRate: (Double, String) -> Unit,
+    onDelete: () -> Unit
+) {
+    item {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Spacer(Modifier.height(8.dp))
+            // 评论文字输入（可选）：已有评价时回填，改星级不会丢原文
+            var comment by remember(myRatingContent) { mutableStateOf(myRatingContent) }
+            // 点星星只选中，点发布才提交
+            var draftScore by remember(myScore, myRatingContent) { mutableStateOf(0) }
+            val effectiveScore = if (draftScore > 0) draftScore else myScore.toInt()
+            // 星级放在评价文字上方：点一下点亮，再点后面的星可改分
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "我的评价",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                Row {
+                    (1..5).forEach { score ->
+                        val lit = score <= effectiveScore
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .clickable { draftScore = score },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (lit) "★" else "☆",
+                                fontSize = 22.sp,
+                                color = if (lit) Color(0xFFF5A623) else TextHint.copy(alpha = 0.5f)
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = if (effectiveScore > 0) {
+                        "已选 $effectiveScore 星，点星星可修改"
+                    } else {
+                        "点击星星评分"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextHint
+                )
             }
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -495,23 +966,22 @@ private fun androidx.compose.foundation.lazy.LazyListScope.ratingSection(
                     shape = RoundedCornerShape(8.dp)
                 ) { Text("发布") }
             }
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = if (myScore > 0) {
-                    "已评分 ${myScore.toInt()} 星，点击其他星级可修改"
-                } else {
-                    "点击星级提交评分（1-5 星，评价可选）"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = TextHint
-            )
         }
     }
-    // 评分列表
-    if (ratings.isNotEmpty()) {
+    // 评分列表（后端 /rating/list，含头像、总条数）
+    if (ratings.isEmpty()) {
         item {
             Text(
-                text = "全部评价（${ratings.size}）",
+                text = "还没有评价，来写第一条吧",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextHint,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+            )
+        }
+    } else {
+        item {
+            Text(
+                text = "全部评价（${if (ratingTotal > 0) ratingTotal else ratings.size}）",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = TextPrimary,
@@ -519,22 +989,84 @@ private fun androidx.compose.foundation.lazy.LazyListScope.ratingSection(
             )
         }
         items(ratings, key = { it.userId }) { r ->
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(r.userName.ifBlank { "匿名" }, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
-                    Spacer(Modifier.width(8.dp))
-                    Text("${r.score.toInt()} 星", style = MaterialTheme.typography.bodySmall, color = Primary)
-                }
-                if (r.comment.isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(r.comment, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
-                }
-                if (r.createTime.isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(r.createTime, style = MaterialTheme.typography.bodySmall, color = TextHint)
+            var confirmDelete by remember(r.userId) { mutableStateOf(false) }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                NetImage(
+                    url = r.userAvatar,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape),
+                    radius = 19.dp
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = r.userName.ifBlank { "匿名" },
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = TextPrimary,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (r.userId == myUserId) {
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "删除",
+                                fontSize = 12.sp,
+                                color = Color(0xFFE5483D),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .clickable { confirmDelete = true }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    // 星级：点亮星标放在评价内容正上方
+                    Spacer(Modifier.height(2.dp))
+                    Row {
+                        val litCount = r.score.toInt().coerceIn(0, 5)
+                        (1..5).forEach { s ->
+                            Text(
+                                text = "★",
+                                fontSize = 14.sp,
+                                color = if (s <= litCount) Color(0xFFF5A623) else TextHint.copy(alpha = 0.4f)
+                            )
+                        }
+                    }
+                    if (r.comment.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(r.comment, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                    }
+                    if (r.createTime.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(r.createTime, style = MaterialTheme.typography.bodySmall, color = TextHint)
+                    }
                 }
             }
             androidx.compose.material3.HorizontalDivider(color = Divider.copy(alpha = 0.3f))
+            if (confirmDelete) {
+                AlertDialog(
+                    onDismissRequest = { confirmDelete = false },
+                    title = { Text("删除评价") },
+                    text = { Text("删除后这门课的星级和评价文字都会清空，确定删除？") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            confirmDelete = false
+                            onDelete()
+                        }) { Text("删除", color = Color(0xFFE5483D)) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmDelete = false }) { Text("取消") }
+                    }
+                )
+            }
         }
     }
 }
@@ -592,10 +1124,15 @@ private fun androidx.compose.foundation.lazy.LazyListScope.commentSection(
 private fun CourseBottomBar(
     joined: Boolean,
     isFree: Boolean,
+    /** 已加入但课程没有任何课时时，不允许进入播放 */
+    playable: Boolean,
     busy: Boolean,
-    isFavorited: Boolean,
+    /** 加入购物车提交中 */
+    cartBusy: Boolean,
+    /** 未加入：免费课直接加入；付费课加入购物车并跳转结算 */
     onJoin: () -> Unit,
-    onToggleFavorite: () -> Unit,
+    /** 已加入的免费课可以退出 */
+    onQuit: () -> Unit,
     onPlay: () -> Unit
 ) {
     Surface(shadowElevation = 8.dp) {
@@ -604,32 +1141,43 @@ private fun CourseBottomBar(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            OutlinedButton(onClick = onToggleFavorite) {
-                Icon(
-                    if (isFavorited) NavIcons.Bookmark else NavIcons.Star,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
             if (joined) {
+                if (isFree) {
+                    OutlinedButton(
+                        onClick = onQuit,
+                        enabled = !busy,
+                        shape = RoundedCornerShape(50)
+                    ) {
+                        Text("退出学习", color = TextSecondary)
+                    }
+                }
                 Button(
                     onClick = onPlay,
+                    enabled = playable,
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(50)
                 ) {
-                    Text("继续学习")
+                    Text(if (playable) "继续学习" else "暂无视频")
                 }
             } else {
                 Button(
                     onClick = onJoin,
-                    enabled = !busy,
+                    enabled = !busy && !cartBusy,
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(containerColor = Primary)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isFree) Primary else PreviewPink
+                    )
                 ) {
-                    Text(if (busy) "处理中..." else if (isFree) "免费加入学习" else "加入学习")
+                    Text(
+                        when {
+                            busy || cartBusy -> "处理中..."
+                            isFree -> "免费加入学习"
+                            else -> "加入购物车"
+                        }
+                    )
                 }
             }
         }

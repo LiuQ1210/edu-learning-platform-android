@@ -37,6 +37,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -92,9 +96,23 @@ fun HomeScreen(
     onOpenAllCategories: () -> Unit,
     onOpenCourse: (Long) -> Unit,
     onOpenAxing: () -> Unit,
+    onOpenCart: () -> Unit = {},
     viewModel: HomeViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+    // 从详情/播放页返回时刷新「已购课程」集合：刚买的课卡片要立刻去掉价格
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var resumedOnce by remember { mutableStateOf(false) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                if (resumedOnce) viewModel.loadMyCourses() else resumedOnce = true
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
     Column(
@@ -103,7 +121,12 @@ fun HomeScreen(
             // 首页：藏青淡蓝系渐变
             .background(pageGradientBrush(strong = false, theme = "home"))
     ) {
-        HomeTopBar(onOpenSearch = onOpenSearch, onOpenMenu = onOpenAllCategories, onOpenNotifications = onOpenNotifications)
+        HomeTopBar(
+            onOpenSearch = onOpenSearch,
+            onOpenMenu = onOpenAllCategories,
+            onOpenNotifications = onOpenNotifications,
+            onOpenCart = onOpenCart
+        )
 
         // 分类行始终占位：分类接口回来之前先渲染「全部 + 骨架胶囊」，
         // 数据到了原位替换。之前是 categories 非空才渲染整行，导致首屏没有分类、
@@ -147,7 +170,12 @@ fun HomeScreen(
 }
 
 @Composable
-private fun HomeTopBar(onOpenSearch: () -> Unit, onOpenMenu: () -> Unit, onOpenNotifications: () -> Unit) {
+private fun HomeTopBar(
+    onOpenSearch: () -> Unit,
+    onOpenMenu: () -> Unit,
+    onOpenNotifications: () -> Unit,
+    onOpenCart: () -> Unit
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -185,6 +213,9 @@ private fun HomeTopBar(onOpenSearch: () -> Unit, onOpenMenu: () -> Unit, onOpenN
 
         IconButton(onClick = onOpenNotifications) {
             Icon(NavIcons.Notifications, contentDescription = "通知", tint = TextPrimary)
+        }
+        IconButton(onClick = onOpenCart) {
+            Icon(NavIcons.CartOutline, contentDescription = "购物车", tint = TextPrimary)
         }
     }
 }
@@ -280,6 +311,7 @@ private fun CourseFeed(
                             CourseCard(
                                 course = course,
                                 sort = selectedSort,
+                                joined = course.courseId in uiState.myCourseIds,
                                 onOpenCourse = onOpenCourse,
                                 modifier = Modifier.weight(1f)
                             )
@@ -380,6 +412,8 @@ private fun CourseCard(
     course: CourseDto,
     sort: CourseSort,
     modifier: Modifier = Modifier,
+    /** 已购/已加入：不再显示价格或「免费」，改标「已加入」 */
+    joined: Boolean = false,
     onOpenCourse: (Long) -> Unit
 ) {
     Column(
@@ -432,9 +466,46 @@ private fun CourseCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
             )
+            Spacer(Modifier.height(6.dp))
+            // 已购/已加入的课不再重复报价，只留一个中性状态标记（高度与原价签一致）
+            val price = coursePriceOf(course)
+            if (joined) {
+                Text(
+                    text = "已加入",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = TextSecondary
+                )
+            } else if (price == null) {
+                Text(
+                    text = "免费",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = CoursePriceColor
+                )
+            } else {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        text = "¥",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = CoursePriceColor,
+                        modifier = Modifier.padding(bottom = 2.dp)
+                    )
+                    Text(
+                        text = formatCoursePrice(price),
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = CoursePriceColor
+                    )
+                }
+            }
         }
     }
 }
+
+/** 课程价格红：浅色深色下都够醒目 */
+private val CoursePriceColor = Color(0xFFE5483D)
 
 @Composable
 private fun RankRow(course: CourseDto, onOpenCourse: (Long) -> Unit) {

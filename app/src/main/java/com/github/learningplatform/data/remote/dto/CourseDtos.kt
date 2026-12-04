@@ -29,6 +29,21 @@ data class CourseDto(
     val avgScore: Double? = null,
     /** 后端 createTime：yyyy-MM-dd HH:mm:ss，「最新」排序与卡片日期都用它 */
     val createTime: String = "",
+    /** 管理端发布人（RuoYi create_by），仅作展示兜底，不能用来判断归属 */
+    val createBy: String = "",
+    /**
+     * 课程作者用户ID（后端 learning_course.author_id）。
+     *
+     * 「我的课程」以它为准：/api/v1/course/list?authorId= 由后端过滤，
+     * 比按 createBy 比登录名可靠（createBy 只是创建人账号，老课程全是 admin）。
+     */
+    val authorId: Long = 0,
+    /** 课程作者昵称（后端子查询 sys_user.user_name） */
+    val authorName: String = "",
+    /** 课程价格（后端 learning_course.price，单位元）；0 表示不收钱 */
+    val price: Double = 0.0,
+    /** 是否免费：1 是 0 否（后端 learning_course.is_free） */
+    val isFree: Int = 0,
     /** 后端 updateTime：yyyy-MM-dd HH:mm:ss */
     val updateTime: String = "",
     // 前端兼容字段（UI 还在用，后续慢慢替换）
@@ -53,8 +68,31 @@ data class CourseDto(
     val shareCount: Int = 0
 )
 
-/** 6.2 课程详情（后端 GET /api/v1/course/{courseId} 映射结果） */
+/**
+ * 课程订单（后端 `GET /api/v1/mall/course/order/list`，统一订单表 learning_shop_order）。
+ *
+ * 后端只返回当前登录用户的订单，字段与 [com.ruoyi.shopping.domain.ShopOrder] 对应。
+ */
 @Serializable
+data class CourseOrderDto(
+    val orderId: Long = 0,
+    val orderNo: String = "",
+    val courseId: Long = 0,
+    val title: String = "",
+    val coverUrl: String = "",
+    /** 课程作者昵称（下单时写入 seller_name，来自 learning_course.author_name） */
+    val sellerName: String = "",
+    /** 后端 payAmount（decimal），0 表示免费课 */
+    val payAmount: Double = 0.0,
+    /** MOCK / WECHAT / ALIPAY 等，后端目前只有 MOCK */
+    val paymentMethod: String = "",
+    val createdAt: String = "",
+    /** PAID / PENDING_PAYMENT / CANCELLED / COMPLETED */
+    val status: String = "",
+    val statusText: String = ""
+)
+
+/** 6.2 课程详情（后端 GET /api/v1/course/{courseId} 映射结果） */@Serializable
 data class CourseDetailDto(
     val courseId: Long,
     val title: String = "",
@@ -76,6 +114,12 @@ data class CourseDetailDto(
     val categoryName: String = "",
     /** 是否免费：1是 0否 */
     val isFree: Int = 0,
+    /** 课程价格（后端 learning_course.price，单位元） */
+    val price: Double = 0.0,
+    /** 课程作者用户ID（后端 author_id），发布者卡片按它取公开资料 */
+    val authorId: Long = 0,
+    /** 课程作者昵称（后端 author_name 子查询） */
+    val authorName: String = "",
     val isJoined: Boolean = false,
     val chapters: List<CourseChapterDto> = emptyList(),
     /** 不属于任何章节的课时（后端 data.videos），与 chapters 合并展示 */

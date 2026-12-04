@@ -3,13 +3,16 @@ package com.github.learningplatform.ui.community
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.learningplatform.data.remote.dto.ArticleDto
+import com.github.learningplatform.data.remote.dto.CourseDto
 import com.github.learningplatform.data.repository.ArticleRepository
+import com.github.learningplatform.data.repository.CourseRepository
 import com.github.learningplatform.data.repository.FollowRepository
 import com.github.learningplatform.data.repository.UserRepository
 import com.github.learningplatform.ui.readableMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -34,6 +37,8 @@ data class CommunityProfileUiState(
     val submitting: Boolean = false,
     /** 文章：自己来自 /post/myList，他人来自 /post/list?userId= */
     val articles: List<ArticleDto> = emptyList(),
+    /** 我的课程：管理端已发布（status=0）的课程 */
+    val courses: List<CourseDto> = emptyList(),
     val message: String? = null,
     val error: String? = null
 )
@@ -52,7 +57,8 @@ data class CommunityProfileUiState(
 class CommunityProfileViewModel @Inject constructor(
     private val followRepository: FollowRepository,
     private val userRepository: UserRepository,
-    private val articleRepository: ArticleRepository
+    private val articleRepository: ArticleRepository,
+    private val courseRepository: CourseRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(CommunityProfileUiState())
@@ -78,6 +84,18 @@ class CommunityProfileViewModel @Inject constructor(
                     val articles = runCatching {
                         articleRepository.getMyArticles(pageNum = 1, pageSize = 20).list
                     }.getOrDefault(emptyList())
+                    // 我的课程：后端已给 learning_course 增加 author_id（课程作者用户ID），
+                    // 直接带 authorId 让后端过滤，不再按 createBy 比对登录名——
+                    // 老课程 createBy 全是 admin，按名字匹配必然一门口都对不上。
+                    // 后端同时强制 status=0 且 audit_status=APPROVED，未审核/停用的课这里也拿不到。
+                    val courses = runCatching {
+                        courseRepository.getCourses(
+                            pageNum = 1,
+                            pageSize = 100,
+                            authorId = home.userId,
+                            forceRefresh = true
+                        ).list
+                    }.getOrDefault(emptyList())
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
                         nickname = home.userName,
@@ -89,12 +107,22 @@ class CommunityProfileViewModel @Inject constructor(
                         likeReceivedCount = home.likeReceivedCount,
                         isFollowed = false,
                         isSelf = true,
-                        articles = articles
+                        articles = articles,
+                        courses = courses
                     )
                 } else {
                     // 他人：publicProfile?userId= 取公开资料（昵称/头像/简介/性别/获赞/关注状态），
                     // 文章列表复用 post/list?userId= 过滤该作者已发布文章。
                     val blog = userRepository.getBlogHome(userId)
+                    // 他人课程：后端 /course/list 支持 authorId 过滤，且只返回已审核已发布课程
+                    val courses = runCatching {
+                        courseRepository.getCourses(
+                            pageNum = 1,
+                            pageSize = 100,
+                            authorId = userId,
+                            forceRefresh = true
+                        ).list
+                    }.getOrDefault(emptyList())
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
                         nickname = blog.nickname,
@@ -106,7 +134,8 @@ class CommunityProfileViewModel @Inject constructor(
                         likeReceivedCount = blog.likeReceivedCount,
                         isFollowed = blog.isFollowing,
                         isSelf = blog.isSelf,
-                        articles = blog.articles.list
+                        articles = blog.articles.list,
+                        courses = courses
                     )
                 }
             } catch (e: CancellationException) {
@@ -133,14 +162,18 @@ class CommunityProfileViewModel @Inject constructor(
                 } else {
                     followRepository.addFollow(userId)
                 }
-                // 计数以服务端为准，避免本地 ±1 与真实值漂移
+                // 计数与关注态都以服务端为准：写完再回读 follow/status，
+                // 避免连点或请求乱序时本地取反与库不一致
                 val counts = followRepository.getFollowCount(userId)
+                val following = runCatching {
+                    followRepository.getFollowStatus(listOf(userId)).contains(userId)
+                }.getOrNull() ?: !wasFollowed
                 _uiState.value = _uiState.value.copy(
                     submitting = false,
-                    isFollowed = !wasFollowed,
+                    isFollowed = following,
                     fansCount = counts["fansCount"] ?: state.fansCount,
                     followCount = counts["followCount"] ?: state.followCount,
-                    message = if (wasFollowed) "已取消关注" else "关注成功"
+                    message = if (following) "关注成功" else "已取消关注"
                 )
             } catch (e: CancellationException) {
                 throw e

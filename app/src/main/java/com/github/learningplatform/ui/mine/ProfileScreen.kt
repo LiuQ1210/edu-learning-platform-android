@@ -62,6 +62,7 @@ fun ProfileScreen(
     onOpenFans: () -> Unit,
     onOpenCommunityProfile: () -> Unit,
     onOpenMyCourses: () -> Unit,
+    onOpenMyOrders: () -> Unit,
     onOpenStudyStats: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenFavorites: () -> Unit,
@@ -180,7 +181,7 @@ fun ProfileScreen(
                     .clip(RoundedCornerShape(16.dp))
                     // 浅色下 surface 即白色，深色下自动变深蓝灰
                     .background(MaterialTheme.colorScheme.surface)
-                    .padding(vertical = 16.dp, horizontal = 8.dp)
+                    .padding(vertical = 14.dp, horizontal = 8.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth()
@@ -189,7 +190,7 @@ fun ProfileScreen(
                     GridMenuItem(NavIcons.Calendar, "学习数据", onOpenStudyStats, tint = Color(0xFF2196F3), modifier = Modifier.weight(1f))
                     GridMenuItem(NavIcons.History, "观看历史", onOpenHistory, tint = Color(0xFFFF9800), modifier = Modifier.weight(1f))
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -197,14 +198,15 @@ fun ProfileScreen(
                     GridMenuItem(NavIcons.Favorite, "我的点赞", onOpenLikes, tint = Color(0xFFE91E63), modifier = Modifier.weight(1f))
                     GridMenuItem(NavIcons.Note, "笔记本", onOpenNotes, tint = Color(0xFF9C27B0), modifier = Modifier.weight(1f))
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    // 退出登录统一收到设置页，这里只留设置入口；Spacer weight=2f 让设置占 1/3 格，
-                    // 和上一行「我的收藏」严格对齐（上一行 3 等分各占 1/3）。
+                    // 我的订单：课程订单 + 积分兑换记录
+                    GridMenuItem(NavIcons.Receipt, "我的订单", onOpenMyOrders, tint = Color(0xFF00897B), modifier = Modifier.weight(1f))
+                    // 退出登录统一收到设置页，这里只留设置入口
                     GridMenuItem(NavIcons.Settings, "设置", onOpenSettings, tint = Color(0xFF607D8B), modifier = Modifier.weight(1f))
-                    Spacer(Modifier.weight(2f))
+                    Spacer(Modifier.weight(1f))
                 }
             }
         }
@@ -364,7 +366,7 @@ private fun GridMenuItem(
     Column(
         modifier = modifier
             .clickable(onClick = onClick)
-            .padding(vertical = 8.dp),
+            .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         // 浅色：彩色 10% 透明方块 + 彩色图标；

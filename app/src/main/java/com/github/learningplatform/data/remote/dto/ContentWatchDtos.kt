@@ -75,5 +75,19 @@ data class LearningCourseDto(
     val progressPercent: Int = 0,
     /** 最近学习的小节标题 */
     val lastLessonTitle: String = "",
-    val lastStudyTime: String = ""
+    val lastStudyTime: String = "",
+    /**
+     * 是否为「已购/已加入但还没看过」的课程。
+     *
+     * 后端 /learn/courses 只返回有观看记录的课程，新买的课在下单那一刻不会出现；
+     * 客户端用 /course/my 补齐这些课程并打上该标记，进度按 0 展示。
+     */
+    val fromPurchase: Boolean = false,
+    /**
+     * 课程已下架/被删除（后端 `/course/{id}` 返回「课程不存在或已下架」）。
+     *
+     * `/learn/courses` 只过滤 `del_flag`，不过滤 `status`，所以下架但未删除的课
+     * 仍会留在学习数据里；客户端探测详情后打这个标记，用于置灰并禁止点击。
+     */
+    val isDelisted: Boolean = false
 )

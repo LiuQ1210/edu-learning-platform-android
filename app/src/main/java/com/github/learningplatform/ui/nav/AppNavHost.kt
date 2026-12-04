@@ -50,6 +50,7 @@ import com.github.learningplatform.ui.checkin.TaskCenterNavBus
 import com.github.learningplatform.ui.checkin.TaskCenterTarget
 import com.github.learningplatform.ui.community.CommunityScreen
 import com.github.learningplatform.ui.course.CategoryAllScreen
+import com.github.learningplatform.ui.course.CourseCartScreen
 import com.github.learningplatform.ui.course.CourseDetailScreen
 import com.github.learningplatform.ui.course.HomeScreen
 import com.github.learningplatform.ui.course.SearchScreen
@@ -61,6 +62,7 @@ import com.github.learningplatform.ui.mine.FavoritesScreen
 import com.github.learningplatform.ui.mine.DownloadsScreen
 import com.github.learningplatform.ui.mine.LikesScreen
 import com.github.learningplatform.ui.mine.MyCoursesScreen
+import com.github.learningplatform.ui.mine.MyOrdersScreen
 import com.github.learningplatform.ui.mine.ProfileScreen
 import com.github.learningplatform.ui.mine.StudyStatsScreen
 import com.github.learningplatform.ui.mine.NotificationsScreen
@@ -378,8 +380,8 @@ fun MainScaffold(
                     // 这里纯白底，选中态由每个 Tab 自己的 ink / wash 决定
                     containerColor = BottomNavContainer,
                     contentColor = BottomNavUnselected,
-                    modifier = Modifier.height(80.dp),
-                    windowInsets = androidx.compose.foundation.layout.WindowInsets(0)
+                    // 不写死高度、也不清空 windowInsets，交给 Material3 自动叠加 navigationBars 安全区，
+                    // 手势条 / 三键导航 / 不同屏幕比例下都不会压住文字。
                 ) {
                     BottomNavItem.entries.forEach { item ->
                         // 同样按前缀匹配：video?focusId=123 也要高亮「视频」tab
@@ -431,7 +433,8 @@ fun MainScaffold(
                     onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) },
                     onOpenAllCategories = { navController.navigate(Routes.CATEGORY_ALL) },
                     onOpenCourse = { navController.navigate(Routes.courseDetail(it)) },
-                    onOpenAxing = { onOpenAxing(0L, "") }
+                    onOpenAxing = { onOpenAxing(0L, "") },
+                    onOpenCart = { navController.navigate(Routes.COURSE_CART) }
                 )
             }
 
@@ -471,6 +474,7 @@ fun MainScaffold(
                     onOpenFans = { navController.navigate(Routes.FANS) },
                     onOpenCommunityProfile = { navController.navigate(Routes.blogHome(0L, self = true)) },
                     onOpenMyCourses = { navController.navigate(Routes.MY_COURSES) },
+                    onOpenMyOrders = { navController.navigate(Routes.MY_ORDERS) },
                     onOpenStudyStats = { navController.navigate(Routes.STUDY_STATS) },
                     onOpenHistory = { navController.navigate(Routes.WATCH_HISTORY) },
                     onOpenFavorites = { navController.navigate(Routes.MY_FAVORITES) },
@@ -492,7 +496,24 @@ fun MainScaffold(
                     courseId = entry.arguments?.getLong("courseId") ?: 0L,
                     onBack = { navController.popBackStack() },
                     onOpenPlayer = onOpenPlayer,
-                    onOpenAxing = onOpenAxing
+                    onOpenAxing = onOpenAxing,
+                    // 发布者卡片 → 他人主页（本人则按 self 进自己的主页）
+                    onOpenPublisher = { userId, self ->
+                        navController.navigate(Routes.blogHome(userId, self))
+                    },
+                    onOpenCart = { navController.navigate(Routes.COURSE_CART) }
+                )
+            }
+
+            composable(Routes.COURSE_CART) {
+                CourseCartScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenCourse = { courseId -> navController.navigate(Routes.courseDetail(courseId)) },
+                    onOpenOrders = {
+                        navController.navigate(Routes.MY_ORDERS) {
+                            launchSingleTop = true
+                        }
+                    }
                 )
             }
 
@@ -596,6 +617,14 @@ fun MainScaffold(
 
             composable(Routes.MY_COURSES) {
                 MyCoursesScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenCourse = { navController.navigate(Routes.courseDetail(it)) }
+                )
+            }
+
+            // 我的订单：课程订单（前端演示）+ 积分兑换（后端 /shop/order/list）
+            composable(Routes.MY_ORDERS) {
+                MyOrdersScreen(
                     onBack = { navController.popBackStack() },
                     onOpenCourse = { navController.navigate(Routes.courseDetail(it)) }
                 )
@@ -785,6 +814,7 @@ fun MainScaffold(
                     userId = userId,
                     onBack = { navController.popBackStack() },
                     onOpenArticle = { navController.navigate(Routes.articleDetail(it)) },
+                    onOpenCourse = { navController.navigate(Routes.courseDetail(it)) },
                     isSelf = isSelf,
                     onEdit = { navController.navigate(Routes.EDIT_PROFILE) }
                 )

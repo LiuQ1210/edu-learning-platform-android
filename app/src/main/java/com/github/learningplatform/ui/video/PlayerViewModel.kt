@@ -37,6 +37,12 @@ data class PlayerUiState(
     val showNoteDialog: Boolean = false,
     /** 笔记保存中（禁用按钮防重复提交） */
     val noteSaving: Boolean = false,
+    /** 当前小节是否为前两节试看（付费课程才显示试看购买条） */
+    val isPreviewLesson: Boolean = false,
+    /** 课程是否免费（后端 is_free / price 判定），免费课走 join 不走下单 */
+    val isFreeCourse: Boolean = false,
+    /** 课程一口价（后端 price），免费课为 0 */
+    val coursePrice: Double = 0.0,
     val message: String? = null
 )
 
@@ -82,6 +88,14 @@ class PlayerViewModel @Inject constructor(
                         .firstOrNull { it.lessonId == targetLesson }
                 }
                 val info = courseRepository.playInfoOf(detail, lesson)
+                // 免费课：后端用 join 建立选课关系（之后才出现在「我的课程」），
+                // 进入播放即视为加入；失败不影响播放，只是不进我的课程。
+                val joined = detail.isJoined ||
+                    (detail.isFree == 1 &&
+                        runCatching { courseRepository.joinCourse(id) }.isSuccess)
+                // 前两节试看：按「章节顺序 + 无章节课时」排一遍，判断当前小节是否在前两位
+                val orderedLessons = detail.chapters.flatMap { it.lessons } + detail.lessons
+                val lessonIndex = orderedLessons.indexOfFirst { it.lessonId == info.lessonId }
                 resolvedLessonId = info.lessonId.takeIf { it > 0L }
                 latestDurationSeconds = info.duration.takeIf { it > 0 }
                 _uiState.value = PlayerUiState(
@@ -89,7 +103,11 @@ class PlayerViewModel @Inject constructor(
                     title = currentLesson?.title ?: detail.title,
                     courseTitle = detail.title,
                     resolvedLessonId = info.lessonId.takeIf { it > 0L },
-                    playInfo = info
+                    playInfo = info,
+                    isPreviewLesson = !joined && lessonIndex in 0..1,
+                    // 价格与免费标识取后端详情，供试看条判断「免费加入 / 立即购买」
+                    isFreeCourse = detail.isFree == 1 || detail.price <= 0.0,
+                    coursePrice = detail.price
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -100,6 +118,45 @@ class PlayerViewModel @Inject constructor(
                 )
             }
         }
+    }
+
+    /**
+     * 试看条解锁：免费课 `course/{id}/join`，付费课 `order/create` + `order/mock-pay`。
+     *
+     * 成功后重拉详情拿已购权限的播放地址。
+     *
+     * 这里不直接调 [load]：load 是异步起协程且会整体覆盖 state，
+     * 先把 message 写进去会被它冲掉，所以就地刷新 playInfo。
+     */
+    fun purchaseCourse() {
+        if (courseId == 0L) return
+        val free = _uiState.value.isFreeCourse
+        viewModelScope.launch {
+            try {
+                val result = courseRepository.unlockCourse(courseId, isFree = free)
+                val detail = courseRepository.getCourseDetail(courseId, forceRefresh = true)
+                val info = courseRepository.playInfoOf(detail, lessonId)
+                latestDurationSeconds = info.duration.takeIf { it > 0 } ?: latestDurationSeconds
+                _uiState.value = _uiState.value.copy(
+                    playInfo = info,
+                    isPreviewLesson = false,
+                    message = if (result == null) {
+                        "已加入课程，可以观看全部视频"
+                    } else {
+                        "购买成功（订单号 ${result.orderNo}）"
+                    }
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _uiState.value = _uiState.value.copy(message = e.readableMessage())
+            }
+        }
+    }
+
+    /** 取走提示（Toast 已展示），避免重组时重复弹出 */
+    fun consumeMessage() {
+        _uiState.value = _uiState.value.copy(message = null)
     }
 
     /**

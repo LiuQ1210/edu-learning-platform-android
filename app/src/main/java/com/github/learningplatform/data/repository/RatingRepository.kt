@@ -9,9 +9,11 @@ import com.github.learningplatform.core.network.str
 import com.github.learningplatform.data.remote.RatingApi
 import com.github.learningplatform.data.remote.dto.RatingDto
 import com.github.learningplatform.data.remote.dto.RatingResultDto
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -20,6 +22,12 @@ data class CourseRatingInfo(
     val myScore: Double = 0.0,
     val averageScore: Double = 0.0,
     val ratingCount: Int = 0
+)
+
+/** 评分列表一页：total 为后端总条数，items 为当前页数据。 */
+data class CourseRatingPage(
+    val total: Int = 0,
+    val items: List<RatingDto> = emptyList()
 )
 
 /** 评分仓库（对接后端 ApiV1 接口，字段平铺） */
@@ -61,11 +69,16 @@ class RatingRepository @Inject constructor(
         )
     }
 
+    /** 删除我对该课程的评分（后端 /rating/remove，courseId 走 JSON body） */
+    suspend fun removeRating(courseId: Long) {
+        ratingApi.removeRating(buildJsonObject { put("courseId", courseId) }).okBody()
+    }
+
     /** 评分列表（后端返回 TableDataInfo：{total, rows:[...]}） */
-    suspend fun getRatingList(courseId: Long): List<RatingDto> {
+    suspend fun getRatingList(courseId: Long): CourseRatingPage {
         val root = ratingApi.getRatingList(courseId).okBody()
-        val rows = root["rows"]?.jsonArray ?: return emptyList()
-        return rows.map { el ->
+        val rows = root["rows"]?.jsonArray ?: return CourseRatingPage()
+        val items = rows.map { el ->
             val o = el.jsonObject
             RatingDto(
                 userId = o.long("userId"),
@@ -76,5 +89,9 @@ class RatingRepository @Inject constructor(
                 createTime = o.str("createTime")
             )
         }
+        return CourseRatingPage(
+            total = root.int("total").takeIf { it > 0 } ?: items.size,
+            items = items
+        )
     }
 }

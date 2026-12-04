@@ -1,5 +1,6 @@
 package com.github.learningplatform.ui.video
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -32,6 +34,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -55,6 +58,8 @@ import com.github.learningplatform.ui.axing.AxingIcons
 import com.github.learningplatform.ui.common.ErrorState
 import com.github.learningplatform.ui.common.LoadingState
 import com.github.learningplatform.ui.common.WriteNoteDialog
+import com.github.learningplatform.ui.course.CoursePurchaseDialog
+import com.github.learningplatform.ui.course.coursePriceOf
 import com.github.learningplatform.ui.nav.NavIcons
 import java.util.Locale
 import kotlinx.coroutines.delay
@@ -95,8 +100,18 @@ fun PlayerScreen(
      * 打开时定格一次，语义也更对 —— 这条笔记就是记在这一刻的。
      */
     var noteTimestamp by remember { mutableStateOf<Int?>(null) }
+    // 试看购买条点「立即购买」后弹价格确认
+    var showBuyDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(courseId, lessonId) { viewModel.load(courseId, lessonId) }
+
+    // 购买结果用 Toast 反馈（播放页没有 snackbar 宿主）
+    LaunchedEffect(uiState.message) {
+        uiState.message?.let {
+            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+            viewModel.consumeMessage()
+        }
+    }
 
     val player = remember { ExoPlayer.Builder(context).build() }
 
@@ -353,6 +368,40 @@ fun PlayerScreen(
                     }
                 }
 
+                // 试看中提示条：只在收费课程的前两节出现，点「立即购买」弹价格确认
+                if (uiState.isPreviewLesson && !uiState.isFreeCourse) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .navigationBarsPadding()
+                            .padding(bottom = 62.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            // 整条都可点，指头不用去够右侧「立即购买」几个字
+                            .background(Color(0xFF2E2E2E).copy(alpha = 0.86f))
+                            .clickable { showBuyDialog = true }
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "试看中，购买课程即可观看所有视频",
+                            color = Color.White.copy(alpha = 0.92f),
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = "立即购买",
+                            color = BuyPink,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+                    }
+                }
+
                 // 【任务⑥】播放中断覆盖层：出错时提示原因并提供重试，避免无声卡死
                 playbackError?.let { err ->
                     Box(
@@ -489,7 +538,20 @@ fun PlayerScreen(
             }
         )
     }
+    if (showBuyDialog) {
+        CoursePurchaseDialog(
+            courseTitle = uiState.courseTitle.ifBlank { uiState.title },
+            price = coursePriceOf(uiState.coursePrice, uiState.isFreeCourse),
+            onDismiss = { showBuyDialog = false },
+            onBuy = {
+                showBuyDialog = false
+                viewModel.purchaseCourse()
+            }
+        )
+    }
 }
+
+private val BuyPink = Color(0xFFF05B78)
 
 private fun formatTime(seconds: Int): String {
     if (seconds <= 0) return "00:00"

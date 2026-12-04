@@ -12,7 +12,7 @@ enum class BottomNavItem(
     val label: String,
     val icon: ImageVector,
 ) {
-    HOME(Routes.HOME, "首页", NavIcons.HomeOutline),
+    HOME(Routes.HOME, "课程", NavIcons.CourseOutline),
     VIDEO(Routes.VIDEO, "视频", NavIcons.VideoOutline),
     COMMUNITY(Routes.COMMUNITY, "社区", NavIcons.CommunityOutline),
     PROFILE(Routes.PROFILE, "个人主页", NavIcons.ProfileOutline);

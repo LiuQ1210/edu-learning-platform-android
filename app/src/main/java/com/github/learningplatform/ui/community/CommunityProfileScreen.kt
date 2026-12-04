@@ -3,6 +3,7 @@ package com.github.learningplatform.ui.community
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -23,6 +24,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -35,12 +37,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.learningplatform.data.remote.dto.PostStatus
+import com.github.learningplatform.data.remote.dto.CourseDto
 import com.github.learningplatform.ui.common.Avatar
 import com.github.learningplatform.ui.common.BackTopBar
 import com.github.learningplatform.ui.common.LoadingState
+import com.github.learningplatform.ui.common.NetImage
 import com.github.learningplatform.ui.theme.pageGradientBrush
 import com.github.learningplatform.ui.theme.TextHint
 import com.github.learningplatform.ui.theme.TextPrimary
@@ -53,6 +58,7 @@ fun CommunityProfileScreen(
     userId: Long,
     onBack: () -> Unit,
     onOpenArticle: (Long) -> Unit,
+    onOpenCourse: (Long) -> Unit,
     isSelf: Boolean = false,
     onEdit: (() -> Unit)? = null,
     viewModel: CommunityProfileViewModel = hiltViewModel()
@@ -85,6 +91,8 @@ fun CommunityProfileScreen(
     }
     val bio = profileState.bio
     var pendingDeleteId by remember { mutableStateOf<Long?>(null) }
+    // 自己的主页：0 = 我的文章，1 = 我的课程
+    var contentTab by remember { mutableIntStateOf(0) }
 
     Column(
         modifier = Modifier
@@ -185,92 +193,99 @@ fun CommunityProfileScreen(
                 }
             }
 
-            // 粉丝数：后端只返回计数，没有「粉丝头像列表」接口
+            // 粉丝数已在上方「关注 / 粉丝 / 获赞」统计里展示，不再重复一行「粉丝 X 人」
+
+            // 自己：我的文章 / 我的课程；他人：TA 的文章 / TA 的课程
             item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(MaterialTheme.colorScheme.surface)
-                        .padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("粉丝", fontSize = 13.sp, color = TextSecondary)
-                    Text(
-                        "${profileState.fansCount} 人",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = TextPrimary
-                    )
-                }
+                ProfileContentTabs(
+                    selected = contentTab,
+                    onSelect = { contentTab = it },
+                    labels = if (self) listOf("我的文章", "我的课程") else listOf("TA 的文章", "TA 的课程")
+                )
             }
 
-            // 文章：自己来自 /post/myList；他人来自 /post/list?userId=
-            item {
-                Text(if (self) "我的文章" else "TA 的文章", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-            }
-            if (profileState.articles.isEmpty()) {
-                item {
-                    Text(
-                        text = if (self) "还没有发布文章" else "暂无文章",
-                        fontSize = 13.sp,
-                        color = TextHint,
+            if (contentTab == 0) {
+                if (profileState.articles.isEmpty()) {
+                    item {
+                        Text(
+                            text = if (self) "还没有发布文章" else "暂无文章",
+                            fontSize = 13.sp,
+                            color = TextHint,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surface)
+                                .padding(20.dp)
+                        )
+                    }
+                }
+                items(profileState.articles, key = { it.articleId }) { article ->
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(MaterialTheme.colorScheme.surface)
-                            .padding(20.dp)
-                    )
-                }
-            }
-            items(profileState.articles, key = { it.articleId }) { article ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surface)
-                        .clickable { onOpenArticle(article.articleId) }
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = article.title,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = TextPrimary,
-                                maxLines = 2,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            if (article.status != PostStatus.PUBLISHED) {
-                                Spacer(Modifier.width(6.dp))
-                                ArticleStatusBadge(article.status)
+                            .clickable { onOpenArticle(article.articleId) }
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = article.title,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = TextPrimary,
+                                    maxLines = 2,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (article.status != PostStatus.PUBLISHED) {
+                                    Spacer(Modifier.width(6.dp))
+                                    ArticleStatusBadge(article.status)
+                                }
                             }
+                            Spacer(Modifier.height(4.dp))
+                            // 阅读 / 点赞 / 发布时间全部来自后端字段
+                            val meta = buildList {
+                                add("${article.viewCount} 阅读")
+                                add("${article.likeCount} 赞")
+                                if (article.publishTime.isNotBlank()) add(article.publishTime.take(10))
+                            }.joinToString(" · ")
+                            Text(meta, fontSize = 12.sp, color = TextSecondary)
                         }
-                        Spacer(Modifier.height(4.dp))
-                        // 阅读 / 点赞 / 发布时间全部来自后端字段
-                        val meta = buildList {
-                            add("${article.viewCount} 阅读")
-                            add("${article.likeCount} 赞")
-                            if (article.publishTime.isNotBlank()) add(article.publishTime.take(10))
-                        }.joinToString(" · ")
-                        Text(meta, fontSize = 12.sp, color = TextSecondary)
+                        if (self) {
+                            // 后端只有 add / list / myList / info / remove，没有 post/edit，
+                            // 所以这里只留「删除」，编辑入口不假装可用
+                            Text(
+                                text = "删除",
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { pendingDeleteId = article.articleId }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
                     }
-                    if (self) {
-                        // 后端只有 add / list / myList / info / remove，没有 post/edit，
-                        // 所以这里只留「删除」，编辑入口不假装可用
+                }
+            } else {
+                if (profileState.courses.isEmpty()) {
+                    item {
                         Text(
-                            text = "删除",
+                            text = if (self) "还没有已发布的课程，在创作者中心发布课程并审核通过后可以在这里看见"
+                            else "TA 还没有发布课程",
                             fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.error,
+                            color = TextHint,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .clickable { pendingDeleteId = article.articleId }
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surface)
+                                .padding(20.dp)
                         )
                     }
+                }
+                items(profileState.courses, key = { it.courseId }) { course ->
+                    MyCourseRow(course = course, onClick = { onOpenCourse(course.courseId) })
                 }
             }
         }
@@ -292,6 +307,97 @@ fun CommunityProfileScreen(
                 androidx.compose.material3.TextButton(onClick = { pendingDeleteId = null }) { Text("取消") }
             }
         )
+    }
+}
+
+@Composable
+private fun ProfileContentTabs(selected: Int, onSelect: (Int) -> Unit, labels: List<String>) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(24.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        labels.forEachIndexed { index, label ->
+            val active = selected == index
+            Column(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { onSelect(index) }
+                    .padding(vertical = 2.dp),
+                horizontalAlignment = Alignment.Start
+            ) {
+                Text(
+                    text = label,
+                    fontSize = 16.sp,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                    color = if (active) Primary else TextSecondary
+                )
+                Spacer(Modifier.height(4.dp))
+                Box(
+                    modifier = Modifier
+                        .width(24.dp)
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(if (active) Primary else androidx.compose.ui.graphics.Color.Transparent)
+                )
+            }
+        }
+    }
+}
+
+/** 我的课程：管理端已发布课程，点击进课程详情 */
+@Composable
+private fun MyCourseRow(course: CourseDto, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .clickable(onClick = onClick)
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .width(92.dp)
+                .height(58.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+        ) {
+            if (course.coverUrl.isNotBlank()) {
+                NetImage(
+                    url = course.coverUrl,
+                    modifier = Modifier.fillMaxSize(),
+                    radius = 10.dp
+                )
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = course.title.ifBlank { course.courseName },
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = "${course.categoryName.ifBlank { "课程" }} · 已发布",
+                fontSize = 11.sp,
+                color = TextSecondary
+            )
+            val meta = buildList {
+                course.viewCount?.let { add("$it 人观看") }
+                if (course.ratingCount > 0) add("${course.ratingCount} 人评价")
+            }.joinToString(" · ")
+            if (meta.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(meta, fontSize = 11.sp, color = TextHint, maxLines = 1)
+            }
+        }
+        Text("›", fontSize = 16.sp, color = TextHint)
     }
 }
 
