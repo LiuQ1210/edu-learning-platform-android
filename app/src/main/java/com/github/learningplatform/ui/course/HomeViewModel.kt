@@ -3,6 +3,7 @@ package com.github.learningplatform.ui.course
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.learningplatform.data.remote.dto.BannerDto
+import com.github.learningplatform.data.remote.dto.CategoryNodeDto
 import com.github.learningplatform.data.remote.dto.CourseDto
 import com.github.learningplatform.data.repository.AppRepository
 import com.github.learningplatform.data.repository.BannerRepository
@@ -36,10 +37,12 @@ data class HomeUiState(
     val isLoading: Boolean = false,
     val isLoadingMore: Boolean = false,
     val error: String? = null,
-    val categories: List<Pair<Long?, String>> = emptyList(),
+    /** 课程分类三级树（一级 → 二级 → 三级） */
+    val categoryTree: List<CategoryNodeDto> = emptyList(),
     /** 分类请求是否已结束（成功或失败都置 true）。false 时 UI 铺骨架，避免整行分类突然出现把列表顶下去 */
     val categoriesLoaded: Boolean = false,
-    val selectedCategoryId: Long? = null,
+    /** 当前选中的分类路径：[一级] / [一级, 二级] / [一级, 二级, 三级]；空列表表示「全部」 */
+    val selectedPath: List<Long> = emptyList(),
     val hotCourses: List<CourseDto> = emptyList(),
     val rankCourses: List<CourseDto> = emptyList(),
     /** 首页轮播图（/api/v1/banner/list，按分类窗口）。为空时轮播回落到课程前 5 条 */
@@ -63,6 +66,22 @@ data class HomeUiState(
      */
     val featuredCourses: List<CourseDto>
         get() = rankCourses.take(5).ifEmpty { hotCourses.take(5) }
+
+    /** 最终用于请求课程/轮播的分类：三级 > 二级 > 一级 > 全部 */
+    val selectedCategoryId: Long?
+        get() = selectedPath.lastOrNull()
+
+    val selectedLevel1: CategoryNodeDto?
+        get() = categoryTree.firstOrNull { it.categoryId == selectedPath.getOrNull(0) }
+
+    val level2Categories: List<CategoryNodeDto>
+        get() = selectedLevel1?.children.orEmpty()
+
+    val selectedLevel2: CategoryNodeDto?
+        get() = level2Categories.firstOrNull { it.categoryId == selectedPath.getOrNull(1) }
+
+    val level3Categories: List<CategoryNodeDto>
+        get() = selectedLevel2?.children.orEmpty()
 }
 
 /**
@@ -139,11 +158,31 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    fun selectCategory(categoryId: Long?) {
-        if (categoryId == _uiState.value.selectedCategoryId) return
-        _uiState.value = _uiState.value.copy(selectedCategoryId = categoryId)
+    /** 点「全部」：清空分类路径 */
+    fun selectAll() = selectPath(emptyList())
+
+    /** 点一级分类：筛选整棵子树，并在下面展示二级 */
+    fun selectLevel1(categoryId: Long) = selectPath(listOf(categoryId))
+
+    /** 点二级分类：筛选该二级及其三级子类，并在下面展示三级 */
+    fun selectLevel2(categoryId: Long) {
+        val level1 = _uiState.value.selectedPath.getOrNull(0) ?: return
+        selectPath(listOf(level1, categoryId))
+    }
+
+    /** 点三级分类：按三级叶子筛选 */
+    fun selectLevel3(categoryId: Long) {
+        val path = _uiState.value.selectedPath
+        val level1 = path.getOrNull(0) ?: return
+        val level2 = path.getOrNull(1) ?: return
+        selectPath(listOf(level1, level2, categoryId))
+    }
+
+    private fun selectPath(path: List<Long>) {
+        if (path == _uiState.value.selectedPath) return
+        _uiState.value = _uiState.value.copy(selectedPath = path)
         // 轮播按分类窗口配置（categoryId=0 为全部），切分类时重新拉
-        loadBanners(categoryId)
+        loadBanners(path.lastOrNull())
         loadCourses(reset = true)
     }
 
@@ -158,7 +197,7 @@ class HomeViewModel @Inject constructor(
             try {
                 val tree = categoryRepository.getTree(CATEGORY_TYPE_COURSE, forceRefresh)
                 _uiState.value = _uiState.value.copy(
-                    categories = tree.map { it.categoryId to it.categoryName },
+                    categoryTree = tree,
                     categoriesLoaded = true
                 )
             } catch (e: CancellationException) {

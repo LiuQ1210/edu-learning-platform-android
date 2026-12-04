@@ -79,7 +79,7 @@ class CommunityViewModel @Inject constructor(
     private fun loadCategories(forceRefresh: Boolean = false) {
         viewModelScope.launch {
             try {
-                val tree = categoryRepository.getTree(CATEGORY_TYPE_ARTICLE, forceRefresh)
+                val tree = categoryRepository.getFlat(CATEGORY_TYPE_ARTICLE, forceRefresh)
                 _uiState.value = _uiState.value.copy(
                     categories = tree.map { it.categoryId to it.categoryName },
                     categoriesLoaded = true

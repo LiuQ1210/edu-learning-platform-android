@@ -12,7 +12,8 @@ import retrofit2.http.Query
  *  - `course`  课程类别
  *  - `article` 社区文章类别
  *
- * 返回 `{code, rows:[{categoryId, categoryName}], total}`（不分页，按显示顺序升序）。
+ * 返回 `{code, rows:[{categoryId, categoryName, parentId, level}], total}`
+ * （平铺、不分页，按 level、order_num 升序；课程类别最多三级）。
  * 客户端拿到 categoryId 后再传给 `/api/v1/course/list` 或 `/api/v1/post/list`。
  */
 interface CategoryApi {

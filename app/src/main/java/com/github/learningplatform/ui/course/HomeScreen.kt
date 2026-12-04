@@ -73,6 +73,7 @@ import com.github.learningplatform.ui.theme.surfaceWashBrush
 import com.github.learningplatform.ui.theme.pageGradientBrush
 import com.github.learningplatform.ui.theme.Primary
 import com.github.learningplatform.ui.theme.Surface
+import com.github.learningplatform.ui.theme.TabHomeInk
 import com.github.learningplatform.ui.theme.TextHint
 import com.github.learningplatform.ui.theme.TextPrimary
 import com.github.learningplatform.ui.theme.TextSecondary
@@ -131,14 +132,12 @@ fun HomeScreen(
         // 分类行始终占位：分类接口回来之前先渲染「全部 + 骨架胶囊」，
         // 数据到了原位替换。之前是 categories 非空才渲染整行，导致首屏没有分类、
         // 数据回来后整行插入，把下面的课程列表整体顶下去。
-        CategoryTabs(
-            items = listOf(null to "全部") + uiState.categories,
-            selectedId = uiState.selectedCategoryId,
-            onSelect = viewModel::selectCategory,
-            modifier = Modifier.padding(bottom = 4.dp),
-            // 用随主题切换的 TabHomeInk：浅色藏青、深色亮蓝，避免深色下深紫黑文字看不见
-            selectedColor = com.github.learningplatform.ui.theme.TabHomeInk,
-            placeholderCount = if (uiState.categoriesLoaded) 0 else 2
+        HomeCategoryBar(
+            uiState = uiState,
+            onSelectAll = viewModel::selectAll,
+            onSelectLevel1 = viewModel::selectLevel1,
+            onSelectLevel2 = viewModel::selectLevel2,
+            onSelectLevel3 = viewModel::selectLevel3
         )
 
         when {
@@ -166,6 +165,53 @@ fun HomeScreen(
             .align(Alignment.BottomEnd)
             .padding(end = 16.dp, bottom = 10.dp)
     )
+    }
+}
+
+/**
+ * 首页分类栏：一级常驻；选中一级后展开二级，选中二级后展开三级。
+ * 三级都参与筛选，后端按 categoryId 匹配整棵子树。
+ */
+@Composable
+private fun HomeCategoryBar(
+    uiState: HomeUiState,
+    onSelectAll: () -> Unit,
+    onSelectLevel1: (Long) -> Unit,
+    onSelectLevel2: (Long) -> Unit,
+    onSelectLevel3: (Long) -> Unit
+) {
+    Column(modifier = Modifier.padding(bottom = 4.dp)) {
+        CategoryTabs(
+            items = listOf(null to "全部") +
+                uiState.categoryTree.map { it.categoryId to it.categoryName },
+            selectedId = uiState.selectedPath.getOrNull(0),
+            onSelect = { id -> if (id == null) onSelectAll() else onSelectLevel1(id) },
+            // 用随主题切换的 TabHomeInk：浅色藏青、深色亮蓝，避免深色下深紫黑文字看不见
+            selectedColor = TabHomeInk,
+            placeholderCount = if (uiState.categoriesLoaded) 0 else 2
+        )
+
+        if (uiState.level2Categories.isNotEmpty()) {
+            CategoryTabs(
+                items = uiState.level2Categories.map { it.categoryId to it.categoryName },
+                selectedId = uiState.selectedPath.getOrNull(1),
+                onSelect = { id -> id?.let(onSelectLevel2) },
+                modifier = Modifier.padding(start = 12.dp, top = 2.dp),
+                selectedColor = TabHomeInk,
+                compact = true
+            )
+        }
+
+        if (uiState.level3Categories.isNotEmpty()) {
+            CategoryTabs(
+                items = uiState.level3Categories.map { it.categoryId to it.categoryName },
+                selectedId = uiState.selectedPath.getOrNull(2),
+                onSelect = { id -> id?.let(onSelectLevel3) },
+                modifier = Modifier.padding(start = 24.dp, top = 2.dp),
+                selectedColor = TabHomeInk,
+                compact = true
+            )
+        }
     }
 }
 
