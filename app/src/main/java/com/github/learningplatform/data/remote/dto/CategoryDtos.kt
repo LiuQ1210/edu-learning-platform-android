@@ -8,6 +8,8 @@ data class CategoryNodeDto(
     val categoryId: Long,
     val parentId: Long = 0,
     val categoryName: String = "",
+    /** 层级：1 一级、2 二级、3 三级 */
+    val level: Int = 1,
     val sort: Int = 0,
     val status: Int = 1,
     val iconUrl: String = "",

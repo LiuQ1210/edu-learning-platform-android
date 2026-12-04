@@ -83,11 +83,8 @@ class ArticleEditViewModel @Inject constructor(
 
     private suspend fun loadCategories() {
         try {
-            val tree = categoryRepository.getTree(CATEGORY_TYPE_ARTICLE)
-            val flat = tree.flatMap { parent ->
-                listOf(parent.categoryId to parent.categoryName) +
-                    parent.children.map { it.categoryId to it.categoryName }
-            }
+            val flat = categoryRepository.getFlat(CATEGORY_TYPE_ARTICLE)
+                .map { it.categoryId to it.categoryName }
             _uiState.value = _uiState.value.copy(categories = flat)
         } catch (e: CancellationException) {
             throw e

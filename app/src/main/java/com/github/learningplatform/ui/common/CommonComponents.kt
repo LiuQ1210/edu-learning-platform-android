@@ -305,12 +305,14 @@ fun CategoryTabs(
      * 数据回来后占位被原位替换，行高和位置不变，不会出现「先只有一个全部、
      * 过一会儿又慢慢长出一排」的跳变。传 0 表示不铺（数据已就绪的场景）。
      */
-    placeholderCount: Int = 0
+    placeholderCount: Int = 0,
+    /** 二级/三级分类用紧凑胶囊，避免三级栏占据过多首屏高度 */
+    compact: Boolean = false
 ) {
     LazyRow(
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp)
     ) {
         items(items, key = { it.first ?: -1L }) { (id, name) ->
             val selected = id == selectedId
@@ -327,11 +329,14 @@ fun CategoryTabs(
             ) {
                 Text(
                     text = name,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
                     color = if (selected) selectedColor else TextSecondary,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                     maxLines = 1,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
+                    modifier = Modifier.padding(
+                        horizontal = if (compact) 12.dp else 18.dp,
+                        vertical = if (compact) 5.dp else 8.dp
+                    )
                 )
             }
         }

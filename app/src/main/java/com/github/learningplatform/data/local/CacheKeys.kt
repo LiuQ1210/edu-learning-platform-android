@@ -50,7 +50,8 @@ object CacheKeys {
 
     // ========= 业务对外方法，保持原有函数签名，上层调用代码无需改动 =========
     /** 分类树。type: 1-文章分类 2-视频课程分类（接口4.1） */
-    fun categoryTree(type: Int): String = page("category_tree", "type" to type)
+    // v2：2026-12 后端课程分类改为三级目录，旧缓存里没有 parentId/level，必须换键
+    fun categoryTree(type: Int): String = page("category_tree_v2", "type" to type)
 
     /**
      * 【任务③：首页课程列表接缓存】
