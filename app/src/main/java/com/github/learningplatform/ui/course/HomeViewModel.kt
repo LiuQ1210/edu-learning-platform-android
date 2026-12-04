@@ -47,6 +47,8 @@ data class HomeUiState(
     /** 轮播图是否已请求过（区分「还没加载」和「后端确实没有配置」） */
     val bannersLoaded: Boolean = false,
     val adSlots: List<Pair<String, String>> = emptyList(),
+    /** 已购/已加入的课程 ID：这些课在卡片上不再显示价格与「免费」 */
+    val myCourseIds: Set<Long> = emptySet(),
     val pageNum: Int = 1,
     val hasMore: Boolean = false,
     /** 分页竞态代次：reset 时 +1，响应回来时校验 */
@@ -75,6 +77,7 @@ data class HomeUiState(
 class HomeViewModel @Inject constructor(
     private val categoryRepository: CategoryRepository,
     private val courseRepository: CourseRepository,
+    private val studyRepository: com.github.learningplatform.data.repository.StudyRepository,
     private val appRepository: AppRepository,
     private val bannerRepository: BannerRepository
 ) : ViewModel() {
@@ -86,6 +89,7 @@ class HomeViewModel @Inject constructor(
         loadCategories()
         loadBanners()
         loadCourses(reset = true)
+        loadMyCourses()
         // 广告位延后到首帧之后再取。
         //
         // 它不影响首屏可见内容：项目当前没接广告 SDK（首页的 AdSlot 是空挂载点），
@@ -109,6 +113,30 @@ class HomeViewModel @Inject constructor(
         loadCategories(forceRefresh = true)
         loadBanners()
         loadCourses(reset = true, forceRefresh = true)
+        loadMyCourses()
+    }
+
+    /**
+     * 已购/已加入的课程 ID（`/api/v1/course/my`）。
+     *
+     * 列表接口的 `isJoined` 目前恒为 null，卡片只能自己比对这份集合；
+     * 下单成功返回首页时也要重拉一次，否则卡片还挂着价格。
+     * 失败静默：拿不到就按「未加入」展示价格，不影响首页浏览。
+     */
+    fun loadMyCourses() {
+        viewModelScope.launch {
+            val mine = runCatching {
+                courseRepository.getMyLearningCourses(pageNum = 1, pageSize = 50).list
+            }.getOrDefault(emptyList()).map { it.courseId }
+            // 学完但没走「加入/购买」的老课（例如只上报过进度）也算学过，同样不该再报价
+            val completed = runCatching {
+                studyRepository.getLearningCourses(
+                    com.github.learningplatform.ui.mine.CourseStatus.COMPLETED,
+                    pageSize = 50
+                ).list
+            }.getOrDefault(emptyList()).map { it.courseId }
+            _uiState.value = _uiState.value.copy(myCourseIds = (mine + completed).toSet())
+        }
     }
 
     fun selectCategory(categoryId: Long?) {

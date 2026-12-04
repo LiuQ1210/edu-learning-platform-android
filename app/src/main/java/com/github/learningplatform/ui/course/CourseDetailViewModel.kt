@@ -5,9 +5,11 @@ import androidx.lifecycle.viewModelScope
 import com.github.learningplatform.core.constants.Constants
 import com.github.learningplatform.data.remote.dto.CourseDetailDto
 import com.github.learningplatform.data.repository.CourseRepository
+import com.github.learningplatform.data.repository.FollowRepository
 import com.github.learningplatform.data.repository.InteractionRepository
 import com.github.learningplatform.data.repository.RatingRepository
 import com.github.learningplatform.data.repository.UserRepository
+import com.github.learningplatform.domain.model.CoursePublisher
 import com.github.learningplatform.ui.readableMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -26,8 +28,12 @@ data class CourseDetailUiState(
     val tab: Int = 0,
     /** 当前用户已提交的评分（0 = 未评分），来自 /api/v1/rating/info */
     val myScore: Double = 0.0,
+    /** 当前用户已提交的评价文字（从 /rating/list 中按 userId 回填） */
+    val myRatingContent: String = "",
     /** 评分列表（接后端 /rating/list） */
     val ratings: List<com.github.learningplatform.data.remote.dto.RatingDto> = emptyList(),
+    /** 后端返回的评分总条数（分页时可能大于当前列表条数） */
+    val ratingTotal: Int = 0,
     /** 评论列表 */
     val comments: List<com.github.learningplatform.data.remote.dto.CommentDto> = emptyList(),
     /** 当前登录用户ID（用于判断评论是否可删） */
@@ -36,6 +42,16 @@ data class CourseDetailUiState(
     val isLiked: Boolean = false,
     val isFavorited: Boolean = false,
     val joining: Boolean = false,
+    /** 购买中：下单 + 模拟支付，期间按钮置灰防连点 */
+    val purchasing: Boolean = false,
+    /** 加入购物车提交中 */
+    val cartAdding: Boolean = false,
+    /** 退出（免费）课程提交中 */
+    val quitting: Boolean = false,
+    /** 发布者（后端公开资料 + 课程数），加载失败为 null，UI 回退 authorName */
+    val publisher: CoursePublisher? = null,
+    /** 关注/取关提交中 */
+    val followSubmitting: Boolean = false,
     val message: String? = null
 ) {
     /**
@@ -56,7 +72,8 @@ class CourseDetailViewModel @Inject constructor(
     private val interactionRepository: InteractionRepository,
     private val ratingRepository: RatingRepository,
     private val commentRepository: com.github.learningplatform.data.repository.CommentRepository,
-    private val userPreferences: com.github.learningplatform.data.local.UserPreferences
+    private val userPreferences: com.github.learningplatform.data.local.UserPreferences,
+    private val followRepository: FollowRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(CourseDetailUiState())
@@ -74,7 +91,9 @@ class CourseDetailViewModel @Inject constructor(
                 // 评分汇总与「我的评分」来自后端 rating/info；失败不影响课程详情展示
                 val rating = runCatching { ratingRepository.getRatingInfo(id) }.getOrNull()
                 // 评分列表（接后端 /rating/list）
-                val ratings = runCatching { ratingRepository.getRatingList(id) }.getOrDefault(emptyList())
+                val ratingPage = runCatching { ratingRepository.getRatingList(id) }
+                    .getOrDefault(com.github.learningplatform.data.repository.CourseRatingPage())
+                val myContent = ratingPage.items.firstOrNull { it.userId == myUid }?.comment.orEmpty()
                 // 上报观看历史（课程）
                 userRepository.reportView(Constants.TARGET_COURSE, id)
                 // 进页面时同步点赞/收藏态：interaction/status?type=1 点赞、type=2 收藏
@@ -84,14 +103,21 @@ class CourseDetailViewModel @Inject constructor(
                 val favIds = runCatching {
                     interactionRepository.getActiveIds(Constants.TARGET_COURSE, 2, listOf(id))
                 }.getOrDefault(emptyList())
+                // 发布者：后端公开资料 + 该作者课程数；失败不影响课程详情展示
+                val publisher = runCatching { userRepository.getCoursePublisher(detail.authorId) }
+                    .getOrNull()
+                    ?.let { if (it.name.isBlank()) it.copy(name = detail.authorName) else it }
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
                     detail = detail.withRating(rating?.averageScore, rating?.ratingCount),
-                    ratings = ratings,
+                    ratings = ratingPage.items,
+                    ratingTotal = ratingPage.total,
                     myScore = rating?.myScore ?: 0.0,
+                    myRatingContent = myContent,
                     isLiked = likedIds.contains(id),
                     isFavorited = favIds.contains(id),
-                    myUserId = myUid
+                    myUserId = myUid,
+                    publisher = publisher
                 )
                 // 评论列表
                 loadComments()
@@ -100,6 +126,19 @@ class CourseDetailViewModel @Inject constructor(
             } catch (e: Throwable) {
                 _uiState.value = _uiState.value.copy(isLoading = false, error = e.readableMessage())
             }
+        }
+    }
+
+    /** 只回读发布者资料与关注态：从对方主页返回时用，不触发整页 Loading */
+    fun refreshPublisher() {
+        val detail = _uiState.value.detail ?: return
+        if (detail.authorId <= 0) return
+        viewModelScope.launch {
+            val publisher = runCatching { userRepository.getCoursePublisher(detail.authorId) }
+                .getOrNull()
+                ?.let { if (it.name.isBlank()) it.copy(name = detail.authorName) else it }
+                ?: return@launch
+            _uiState.value = _uiState.value.copy(publisher = publisher)
         }
     }
 
@@ -121,10 +160,20 @@ class CourseDetailViewModel @Inject constructor(
             try {
                 val detail = courseRepository.getCourseDetail(courseId, forceRefresh = true)
                 val rating = runCatching { ratingRepository.getRatingInfo(courseId) }.getOrNull()
+                val ratingPage = runCatching { ratingRepository.getRatingList(courseId) }.getOrNull()
+                // 发布者一起刷新：关注态、粉丝数都以服务端为准
+                val publisher = runCatching { userRepository.getCoursePublisher(detail.authorId) }
+                    .getOrNull()
                 _uiState.value = _uiState.value.copy(
                     isRefreshing = false,
                     detail = detail.withRating(rating?.averageScore, rating?.ratingCount),
+                    publisher = publisher ?: _uiState.value.publisher,
                     myScore = rating?.myScore ?: _uiState.value.myScore,
+                    ratings = ratingPage?.items ?: _uiState.value.ratings,
+                    ratingTotal = ratingPage?.total ?: _uiState.value.ratingTotal,
+                    myRatingContent = ratingPage?.items
+                        ?.firstOrNull { it.userId == _uiState.value.myUserId }
+                        ?.comment ?: _uiState.value.myRatingContent,
                     isFavorited = _uiState.value.isFavorited
                 )
             } catch (e: CancellationException) {
@@ -151,7 +200,7 @@ class CourseDetailViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(joining = true)
             try {
-                userRepository.joinCourse(courseId)
+                courseRepository.joinCourse(courseId)
                 _uiState.value = _uiState.value.copy(
                     joining = false,
                     detail = _uiState.value.detail?.copy(isJoined = true),
@@ -173,8 +222,97 @@ class CourseDetailViewModel @Inject constructor(
         }
     }
 
-    /** 点赞 / 取消点赞：后端 interaction/toggle，返回最新状态与计数 */
-    fun toggleLike() {
+    /**
+     * 解锁课程：按后端 is_free / price 分流。
+     *
+     *  - 免费课 → `course/{id}/join`（后端拒绝给免费课下单）
+     *  - 付费课 → `order/create` 下单 + `order/mock-pay` 模拟支付
+     *
+     * 成功后重拉详情（isJoined 变 true），页面据此解锁全部课时。
+     */
+    fun purchase(onPaid: (() -> Unit)? = null) {
+        if (_uiState.value.purchasing) return
+        val detail = _uiState.value.detail
+        val free = detail?.let { isFreeCourse(it.price, it.isFree == 1) } ?: false
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(purchasing = true)
+            try {
+                val result = courseRepository.unlockCourse(courseId, isFree = free)
+                val fresh = runCatching {
+                    courseRepository.getCourseDetail(courseId, forceRefresh = true)
+                }.getOrNull()
+                _uiState.value = _uiState.value.copy(
+                    purchasing = false,
+                    detail = fresh ?: _uiState.value.detail?.copy(isJoined = true),
+                    message = if (result == null) {
+                        "已加入课程，可以观看全部视频"
+                    } else {
+                        "购买成功，已解锁全部视频（订单号 ${result.orderNo}）"
+                    }
+                )
+                onPaid?.invoke()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _uiState.value = _uiState.value.copy(
+                    purchasing = false,
+                    message = e.readableMessage()
+                )
+            }
+        }
+    }
+
+    /**
+     * 付费课加入购物车（后端对已拥有/免费课/已下架会直接拒绝，前端只透传提示）。
+     * 成功后跳到购物车，由购物车统一结算，符合「先加购再结算」。
+     */
+    fun addToCart(onAdded: () -> Unit) {
+        if (_uiState.value.cartAdding) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(cartAdding = true)
+            try {
+                courseRepository.addCourseToCart(courseId)
+                _uiState.value = _uiState.value.copy(
+                    cartAdding = false,
+                    message = "已加入购物车"
+                )
+                onAdded()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _uiState.value = _uiState.value.copy(
+                    cartAdding = false,
+                    message = e.readableMessage()
+                )
+            }
+        }
+    }
+
+    /** 退出已加入的免费课；后端会拒绝已购课程，这里只做成功后的状态回收。 */
+    fun quitCourse(onQuit: (() -> Unit)? = null) {
+        if (_uiState.value.quitting) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(quitting = true)
+            try {
+                courseRepository.quitCourse(courseId)
+                _uiState.value = _uiState.value.copy(
+                    quitting = false,
+                    detail = _uiState.value.detail?.copy(isJoined = false),
+                    message = "已退出课程"
+                )
+                onQuit?.invoke()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _uiState.value = _uiState.value.copy(
+                    quitting = false,
+                    message = e.readableMessage()
+                )
+            }
+        }
+    }
+
+    /** 点赞 / 取消点赞：后端 interaction/toggle，返回最新状态与计数 */    fun toggleLike() {
         viewModelScope.launch {
             try {
                 val result = interactionRepository.toggleLike(Constants.TARGET_COURSE, courseId)
@@ -208,6 +346,48 @@ class CourseDetailViewModel @Inject constructor(
         }
     }
 
+    /**
+     * 关注 / 取关发布者：`/api/v1/follow/add|cancel?targetUserId=`，成功后按 `follow/count` 回填粉丝数。
+     *
+     * 关注状态来自 publicProfile 的 isFollowing，不再用本地状态假装。
+     */
+    fun togglePublisherFollow() {
+        val publisher = _uiState.value.publisher ?: return
+        if (publisher.isSelf || publisher.userId <= 0 || _uiState.value.followSubmitting) return
+        val wasFollowed = publisher.isFollowing
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(followSubmitting = true)
+            try {
+                if (wasFollowed) {
+                    followRepository.cancelFollow(publisher.userId)
+                } else {
+                    followRepository.addFollow(publisher.userId)
+                }
+                // 计数与关注态都以服务端为准：写完再回读 follow/status，
+                // 避免重复点击、请求乱序时本地取反得到与库不一致的状态
+                val counts = runCatching { followRepository.getFollowCount(publisher.userId) }.getOrNull()
+                val following = runCatching {
+                    followRepository.getFollowStatus(listOf(publisher.userId)).contains(publisher.userId)
+                }.getOrNull() ?: !wasFollowed
+                _uiState.value = _uiState.value.copy(
+                    followSubmitting = false,
+                    publisher = publisher.copy(
+                        isFollowing = following,
+                        fansCount = counts?.get("fansCount") ?: publisher.fansCount
+                    ),
+                    message = if (following) "关注成功" else "已取消关注"
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _uiState.value = _uiState.value.copy(
+                    followSubmitting = false,
+                    message = e.readableMessage()
+                )
+            }
+        }
+    }
+
     /** 评分范围 1-5 星；后端按 userId+courseId 覆盖更新，已有评分走 update。content 可选。 */
     fun rate(score: Double, content: String = "") {
         val star = score.toInt().coerceIn(1, 5)
@@ -221,16 +401,51 @@ class CourseDetailViewModel @Inject constructor(
                 }
                 val detail = _uiState.value.detail
                 // 评完刷新评分列表
-                val newRatings = runCatching { ratingRepository.getRatingList(courseId) }.getOrDefault(_uiState.value.ratings)
+                val newPage = runCatching { ratingRepository.getRatingList(courseId) }.getOrNull()
                 _uiState.value = _uiState.value.copy(
                     myScore = star.toDouble(),
-                    ratings = newRatings,
+                    ratings = newPage?.items ?: _uiState.value.ratings,
+                    ratingTotal = newPage?.total ?: _uiState.value.ratingTotal,
+                    myRatingContent = newPage?.items
+                        ?.firstOrNull { it.userId == _uiState.value.myUserId }
+                        ?.comment ?: _uiState.value.myRatingContent,
                     detail = detail?.copy(
                         // 后端没回字段时保留原值，别把详情页的平均分清成 0
                         averageScore = if (result.averageScore > 0) result.averageScore else detail.averageScore,
                         ratingCount = if (result.ratingCount > 0) result.ratingCount else detail.ratingCount
                     ),
                     message = "评分成功"
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _uiState.value = _uiState.value.copy(message = e.readableMessage())
+            }
+        }
+    }
+
+    /** 删除我的课程评价：同时刷新评分汇总、列表与「我的评价」输入。 */
+    fun deleteMyRating() {
+        viewModelScope.launch {
+            try {
+                ratingRepository.removeRating(courseId)
+                val info = runCatching { ratingRepository.getRatingInfo(courseId) }.getOrNull()
+                val page = runCatching { ratingRepository.getRatingList(courseId) }.getOrNull()
+                val detail = _uiState.value.detail
+                val myUid = _uiState.value.myUserId
+                _uiState.value = _uiState.value.copy(
+                    myScore = 0.0,
+                    myRatingContent = "",
+                    ratings = page?.items
+                        ?: _uiState.value.ratings.filterNot { it.userId == myUid },
+                    ratingTotal = page?.total
+                        ?: (_uiState.value.ratingTotal - 1).coerceAtLeast(0),
+                    detail = detail?.copy(
+                        averageScore = info?.averageScore ?: 0.0,
+                        ratingCount = info?.ratingCount
+                            ?: (detail.ratingCount - 1).coerceAtLeast(0)
+                    ),
+                    message = "评价已删除"
                 )
             } catch (e: CancellationException) {
                 throw e

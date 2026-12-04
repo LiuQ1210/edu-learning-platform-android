@@ -26,6 +26,7 @@ object Routes {
 
     // ---- 课程 ----
     const val COURSE_DETAIL = "course_detail/{courseId}"
+    const val COURSE_CART = "course_cart"
     const val SEARCH = "search?categoryId={categoryId}&keyword={keyword}&type={type}"
     const val CATEGORY_ALL = "category_all"
 
@@ -39,6 +40,7 @@ object Routes {
     // ---- 我的 ----
     const val EDIT_PROFILE = "edit_profile"
     const val MY_COURSES = "my_courses"
+    const val MY_ORDERS = "my_orders"
     const val STUDY_STATS = "study_stats"
     const val MY_FAVORITES = "my_favorites"
     const val MY_LIKES = "my_likes"
@@ -82,7 +84,7 @@ object Routes {
     /** 这些页面属于主框架（有底栏，Tab 切换动画共享），其余为全屏页 */
     val mainRoutes: Set<String> = setOf(
         HOME, VIDEO, COMMUNITY, PROFILE,
-        COURSE_DETAIL, SEARCH, CATEGORY_ALL,
+        COURSE_DETAIL, COURSE_CART, SEARCH, CATEGORY_ALL,
         ARTICLE_DETAIL, ARTICLE_PUBLISH, ARTICLE_EDIT, TAG_ARTICLES, BLOG_HOME,
         EDIT_PROFILE, MY_COURSES, MY_FAVORITES, MY_LIKES, MY_DOWNLOADS, WATCH_HISTORY,
         NOTES, NOTE_DETAIL, TODOS, SETTINGS, CHANGE_PASSWORD, FOLLOWING, FANS, AGREEMENT

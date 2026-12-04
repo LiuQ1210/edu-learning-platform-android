@@ -2,6 +2,7 @@ package com.github.learningplatform.data.remote
 
 import kotlinx.serialization.json.JsonObject
 import retrofit2.Response
+import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.Query
@@ -42,5 +43,11 @@ interface RatingApi {
         @Query("courseId") courseId: Long,
         @Query("pageNum") pageNum: Int = 1,
         @Query("pageSize") pageSize: Int = 20
+    ): Response<JsonObject>
+
+    /** 删除我的评分（后端要求 courseId 放在 JSON body 里） */
+    @POST("api/v1/rating/remove")
+    suspend fun removeRating(
+        @Body body: JsonObject
     ): Response<JsonObject>
 }

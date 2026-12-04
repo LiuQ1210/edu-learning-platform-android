@@ -19,6 +19,7 @@ import com.github.learningplatform.data.remote.dto.UserHomeDto
 import com.github.learningplatform.data.remote.dto.UserProfileDto
 import com.github.learningplatform.data.remote.dto.UserTargetItemDto
 import com.github.learningplatform.data.remote.dto.ViewHistoryItemDto
+import com.github.learningplatform.domain.model.CoursePublisher
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -31,7 +32,8 @@ import javax.inject.Singleton
 @Singleton
 class UserRepository @Inject constructor(
     private val userApi: UserApi,
-    private val articleRepository: ArticleRepository
+    private val articleRepository: ArticleRepository,
+    private val courseRepository: CourseRepository
 ) {
 
     suspend fun getProfile(): UserProfileDto {
@@ -114,18 +116,63 @@ class UserRepository @Inject constructor(
         )
     }
 
-    /** 我的课程：后端未提供，使用本地样例 */
+    /** 我的课程（已购/已加入）：后端 `GET /api/v1/course/my` */
     suspend fun getMyCourses(
         pageNum: Int = 1,
         pageSize: Int = 20,
         keyword: String? = null
-    ): PageData<MyCourseDto> = DemoData.myCourses
+    ): PageData<MyCourseDto> {
+        val page = courseRepository.getMyLearningCourses(pageNum, pageSize)
+        return PageData(
+            total = page.total,
+            list = page.list
+                .filter { keyword.isNullOrBlank() || it.courseName.contains(keyword, ignoreCase = true) }
+                .map {
+                    MyCourseDto(
+                        courseId = it.courseId,
+                        title = it.courseName,
+                        coverUrl = it.coverUrl,
+                        instructorName = it.authorName,
+                        // 后端暂未回传学习进度与最近学习时间，留 0 / 空，不做假数据
+                        studyProgress = 0,
+                        lastStudyTime = ""
+                    )
+                }
+        )
+    }
 
-    /** 加入课程：后端未提供，本地直接当成功 */
-    suspend fun joinCourse(courseId: Long): Boolean = true
+    /** 退出课程：后端没有对应接口，明确报错而不是假装成功 */
+    suspend fun quitCourse(courseId: Long) {
+        throw com.github.learningplatform.core.network.ApiException(-1, "课程暂不支持退出")
+    }
 
-    /** 退出课程：后端未提供 */
-    suspend fun quitCourse(courseId: Long) = Unit
+    /**
+     * 课程发布者卡片：后端公开资料 + 该作者的课程数。
+     *
+     * - 资料：`GET /api/v1/user/publicProfile?userId=`（昵称/头像/简介/粉丝数/是否已关注）
+     * - 课程数：`GET /api/v1/course/list?authorId=&pageSize=1` 的 total（后端已按作者过滤）
+     *
+     * 任一步失败返回 null，详情页回退到课程自带的 authorName，不编造数据。
+     */
+    suspend fun getCoursePublisher(userId: Long): CoursePublisher? {
+        if (userId <= 0) return null
+        val profile = runCatching {
+            userApi.getPublicProfile(userId).okBody().payload()
+        }.getOrNull() ?: return null
+        val courseTotal = runCatching {
+            courseRepository.getCourses(pageNum = 1, pageSize = 1, authorId = userId).total
+        }.getOrDefault(0)
+        return CoursePublisher(
+            userId = profile.long("userId"),
+            name = profile.str("userName"),
+            avatarUrl = profile.str("avatar"),
+            bio = profile.str("bio"),
+            fansCount = profile.int("fansCount"),
+            courseCount = courseTotal.toInt(),
+            isFollowing = profile.bool("isFollowing"),
+            isSelf = profile.bool("isSelf")
+        )
+    }
 
     /** @param targetType 1文章 2视频 */
     suspend fun getFavorites(

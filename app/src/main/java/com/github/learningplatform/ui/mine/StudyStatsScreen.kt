@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -141,6 +142,7 @@ private fun StatsContent(
         item {
             CourseSection(
                 stats = stats,
+                learningCount = state.learningCount,
                 courseStatus = state.courseStatus,
                 courses = state.courses,
                 coursesLoading = state.coursesLoading,
@@ -351,6 +353,7 @@ private fun WeekSection(weekMinutes: List<WeekMinuteDto>) {
 @Composable
 private fun CourseSection(
     stats: StudyStatsDto,
+    learningCount: Int?,
     courseStatus: String,
     courses: List<LearningCourseDto>?,
     coursesLoading: Boolean,
@@ -366,7 +369,10 @@ private fun CourseSection(
             StatCell("已完成", "${stats.completedCourses} 门", Modifier.weight(1f))
             StatCell(
                 "在学",
-                stats.learningCourses?.let { "$it 门" } ?: "—",
+                // 已加载课程列表时以列表（含已购未开始）为准，否则回退后端统计
+                learningCount?.let { "$it 门" }
+                    ?: stats.learningCourses?.let { "$it 门" }
+                    ?: "—",
                 Modifier.weight(1f)
             )
             StatCell(
@@ -424,7 +430,7 @@ private fun CourseSection(
             }
 
             courses.isNullOrEmpty() -> Text(
-                if (courseStatus == CourseStatus.LEARNING) "还没有在学的课程，去首页挑一门开始吧"
+                if (courseStatus == CourseStatus.LEARNING) "还没有在学的课程，去课程页挑一门开始吧"
                 else "还没有学完的课程",
                 fontSize = 12.sp,
                 color = TextSecondary,
@@ -433,7 +439,7 @@ private fun CourseSection(
 
             else -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 courses.forEach { course ->
-                    CourseRow(course) { onOpenCourse(course.courseId) }
+                    CourseRow(course) { if (!course.isDelisted) onOpenCourse(course.courseId) }
                 }
             }
         }
@@ -455,14 +461,14 @@ private fun CourseTab(label: String, active: Boolean, onClick: () -> Unit) {
     )
 }
 
-/** 课程行：封面 + 标题 + 进度条 + 已完成小节数 + 最近学习小节；点击进播放器 */
+/** 课程行：封面 + 标题 + 进度条 + 已完成小节数 + 最近学习小节；点击进播放器。已下架课置灰且不可点 */
 @Composable
 private fun CourseRow(course: LearningCourseDto, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
+            .clickable(enabled = !course.isDelisted, onClick = onClick)
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -470,19 +476,46 @@ private fun CourseRow(course: LearningCourseDto, onClick: () -> Unit) {
             url = course.coverUrl,
             modifier = Modifier
                 .width(72.dp)
-                .height(54.dp),
+                .height(54.dp)
+                .alpha(if (course.isDelisted) 0.45f else 1f),
             radius = 10.dp
         )
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                course.courseTitle,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    course.courseTitle,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (course.isDelisted) TextHint else TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (course.isDelisted) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "已下架",
+                        fontSize = 10.sp,
+                        color = DelistedRed,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(DelistedRed.copy(alpha = 0.12f))
+                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                    )
+                } else if (course.fromPurchase) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "已加入",
+                        fontSize = 10.sp,
+                        color = Primary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Primary.copy(alpha = 0.12f))
+                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                    )
+                }
+            }
             Spacer(Modifier.height(7.dp))
             val ratio = (course.progressPercent / 100f).coerceIn(0f, 1f)
             Box(
@@ -497,17 +530,22 @@ private fun CourseRow(course: LearningCourseDto, onClick: () -> Unit) {
                         modifier = Modifier
                             .fillMaxWidth(ratio)
                             .fillMaxHeight()
-                            .background(Primary)
+                            .background(if (course.isDelisted) TextHint else Primary)
                     )
                 }
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                "已完成 ${course.finishedLessons}/${course.totalLessons} 小节",
+                when {
+                    course.isDelisted -> "课程已下架，暂不可学习"
+                    // 已购但还没有课时/未开始：不显示「已完成 0/0 小节」这种无意义数字
+                    course.totalLessons > 0 -> "已完成 ${course.finishedLessons}/${course.totalLessons} 小节"
+                    else -> "尚未开始学习"
+                },
                 fontSize = 11.sp,
                 color = TextSecondary
             )
-            if (course.lastLessonTitle.isNotBlank()) {
+            if (!course.isDelisted && course.lastLessonTitle.isNotBlank()) {
                 Spacer(Modifier.height(3.dp))
                 Text(
                     "上次：${course.lastLessonTitle}",
@@ -519,9 +557,14 @@ private fun CourseRow(course: LearningCourseDto, onClick: () -> Unit) {
             }
         }
         Spacer(Modifier.width(8.dp))
-        Text("›", fontSize = 18.sp, color = TextHint)
+        if (!course.isDelisted) {
+            Text("›", fontSize = 18.sp, color = TextHint)
+        }
     }
 }
+
+/** 下架标记红：与价格红同色系，但只用于「不可用」状态 */
+private val DelistedRed = Color(0xFFE5483D)
 
 @Composable
 private fun ReadingSection(

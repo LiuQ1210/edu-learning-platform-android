@@ -2,10 +2,12 @@ package com.github.learningplatform.data.repository
 
 import com.github.learningplatform.core.network.ApiException
 import com.github.learningplatform.core.network.ImageUrl
+import com.github.learningplatform.core.network.bool
 import com.github.learningplatform.core.network.double
 import com.github.learningplatform.core.network.int
 import com.github.learningplatform.core.network.long
 import com.github.learningplatform.core.network.okBody
+import com.github.learningplatform.core.network.okTable
 import com.github.learningplatform.core.network.payload
 import com.github.learningplatform.core.network.str
 import com.github.learningplatform.data.local.CacheKeys
@@ -18,11 +20,20 @@ import com.github.learningplatform.data.remote.dto.CourseChapterDto
 import com.github.learningplatform.data.remote.dto.CourseDetailDto
 import com.github.learningplatform.data.remote.dto.CourseDto
 import com.github.learningplatform.data.remote.dto.CourseLessonDto
+import com.github.learningplatform.data.remote.dto.CourseOrderDto
 import com.github.learningplatform.data.remote.dto.PageData
 import com.github.learningplatform.data.remote.dto.PlayInfoDto
 import com.github.learningplatform.data.remote.dto.TableDataInfo
+import com.github.learningplatform.domain.model.CartCheckout
+import com.github.learningplatform.domain.model.CartCheckoutOrder
+import com.github.learningplatform.domain.model.CartPaymentResult
+import com.github.learningplatform.domain.model.CourseCart
+import com.github.learningplatform.domain.model.CourseCartItem
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -36,6 +47,7 @@ class CourseRepository @Inject constructor(
     /**
      * 课程列表
      * @param categoryId 分类ID
+     * @param authorId 课程作者用户ID（后端 author_id），「我的课程」按它过滤
      * @param videoType 视频类型（兼容旧参数，后端暂不支持）
      * @param sort 排序（兼容旧参数：1最新 2最热 3评分，后端用 sortBy）
      * @param sortBy 排序：likeCount / createTime / avgScore
@@ -45,6 +57,7 @@ class CourseRepository @Inject constructor(
         pageNum: Int = 1,
         pageSize: Int = 20,
         categoryId: Long? = null,
+        authorId: Long? = null,
         videoType: Int? = null,
         sort: Int? = null,
         sortBy: String? = null,
@@ -59,7 +72,7 @@ class CourseRepository @Inject constructor(
 
         // 只缓存第 1 页；翻页直接走网络
         if (pageNum != 1) {
-            return fetchCourseList(pageNum, pageSize, categoryId, actualSortBy)
+            return fetchCourseList(pageNum, pageSize, categoryId, authorId, actualSortBy)
         }
 
         if (forceRefresh) cache.invalidateModule(MODULE)
@@ -67,6 +80,7 @@ class CourseRepository @Inject constructor(
         val key = CacheKeys.page(
             module = MODULE,
             "categoryId" to categoryId,
+            "authorId" to authorId,
             "sortBy" to actualSortBy,
             "size" to pageSize
         )
@@ -75,7 +89,7 @@ class CourseRepository @Inject constructor(
             key = key,
             ttlMillis = CacheTtl.MEDIUM
         ) {
-            fetchCourseList(pageNum, pageSize, categoryId, actualSortBy)
+            fetchCourseList(pageNum, pageSize, categoryId, authorId, actualSortBy)
         }
     }
 
@@ -83,12 +97,14 @@ class CourseRepository @Inject constructor(
         pageNum: Int,
         pageSize: Int,
         categoryId: Long?,
+        authorId: Long?,
         sortBy: String?
     ): PageData<CourseDto> {
         val response = courseApi.getCourseList(
             pageNum = pageNum,
             pageSize = pageSize,
             categoryId = categoryId,
+            authorId = authorId,
             sortBy = sortBy
         )
         if (!response.isSuccessful) {
@@ -99,6 +115,226 @@ class CourseRepository @Inject constructor(
             throw ApiException(body.code, body.msg)
         }
         return PageData(total = body.total, list = body.rows)
+    }
+
+    /**
+     * 我的课程订单（后端 `GET /api/v1/mall/course/order/list`，Token 认证）。
+     *
+     * 后端只返回当前登录用户的订单，这里把统一订单表字段映射成 [CourseOrderDto]。
+     * 订单为空是正常状态（新账号没买过课），不抛异常。
+     */
+    suspend fun getCourseOrders(
+        pageNum: Int = 1,
+        pageSize: Int = 50
+    ): PageData<CourseOrderDto> {
+        val table = courseApi.getCourseOrders(pageNum, pageSize).okTable()
+        return PageData(
+            total = table.total,
+            list = table.rows.map { row ->
+                CourseOrderDto(
+                    orderId = row.long("orderId"),
+                    orderNo = row.str("orderNo"),
+                    courseId = row.long("productId"),
+                    title = row.str("productName"),
+                    coverUrl = row.str("coverUrl"),
+                    sellerName = row.str("sellerName"),
+                    payAmount = row.double("payAmount"),
+                    paymentMethod = row.str("paymentMethod"),
+                    createdAt = row.str("createTime"),
+                    status = row.str("orderStatus"),
+                    statusText = row.str("orderStatusText")
+                )
+            }
+        )
+    }
+
+    /** 免费课程加入（后端 `POST /api/v1/course/{courseId}/join`），付费课程由后端返回「请先下单」 */
+    suspend fun joinCourse(courseId: Long) {
+        courseApi.joinCourse(courseId).okBody()
+    }
+
+    /**
+     * 我的课程（已购/已加入）：`GET /api/v1/course/my`。
+     *
+     * 与 [getCourses] 的「按作者查我发布的课」是两回事，这里是买过/加过的课。
+     */
+    suspend fun getMyLearningCourses(
+        pageNum: Int = 1,
+        pageSize: Int = 50
+    ): PageData<CourseDto> {
+        val table = courseApi.getMyCourses(pageNum, pageSize).okTable()
+        return PageData(
+            total = table.total,
+            list = table.rows.map { row ->
+                CourseDto(
+                    courseId = row.long("courseId"),
+                    courseName = row.str("courseName"),
+                    categoryId = row.long("categoryId"),
+                    coverUrl = row.str("coverUrl"),
+                    intro = row.str("intro"),
+                    categoryName = row.str("categoryName"),
+                    ratingCount = row.int("ratingCount"),
+                    status = row.str("status"),
+                    createTime = row.str("createTime"),
+                    authorId = row.long("authorId"),
+                    authorName = row.str("authorName"),
+                    price = row.double("price"),
+                    isFree = row.int("isFree"),
+                    viewCount = row.int("viewCount")
+                )
+            }
+        )
+    }
+
+    /** 下单结果：后端 `create` 返回的 orderId / orderNo / payAmount */
+    data class PurchaseResult(
+        val orderId: Long,
+        val orderNo: String,
+        val payAmount: Double
+    )
+
+    /**
+     * 购买课程：先 `order/create` 下单，再 `order/mock-pay` 走模拟支付。
+     *
+     * 后端支付通道目前只有 MOCK（`mall.pay.mode=mock`），真实支付接入后这里换成收银台即可。
+     * 下单/支付失败直接抛 [ApiException]，由页面提示（例如免费课程会返回「免费课程请直接加入」）。
+     */
+    suspend fun purchaseCourse(courseId: Long): PurchaseResult {
+        val created = courseApi.createCourseOrder(
+            buildJsonObject { put("courseId", courseId) }
+        ).okBody()
+        val orderId = created.long("orderId")
+        val orderNo = created.str("orderNo")
+        val payAmount = created.double("payAmount")
+        if (orderId <= 0) throw ApiException(-1, "下单失败，请稍后重试")
+
+        // 模拟支付：后端把订单置为 PAID 并写入选课关系（之后详情 isJoined=true）
+        courseApi.mockPayCourseOrder(
+            buildJsonObject { put("orderId", orderId) }
+        ).okBody()
+
+        return PurchaseResult(orderId = orderId, orderNo = orderNo, payAmount = payAmount)
+    }
+
+    /**
+     * 解锁课程：后端把免费课与付费课分成两个接口，客户端按课程真实标识分流。
+     *
+     *  - 免费课（isFree=1 或 price<=0）→ `course/{id}/join`
+     *  - 付费课 → [purchaseCourse]（下单 + 模拟支付）
+     *
+     * @return 付费课返回订单信息；免费课返回 null
+     */
+    suspend fun unlockCourse(courseId: Long, isFree: Boolean): PurchaseResult? =
+        if (isFree) {
+            joinCourse(courseId)
+            null
+        } else {
+            purchaseCourse(courseId)
+        }
+
+    /** 取消未支付订单 */
+    suspend fun cancelCourseOrder(orderId: Long) {
+        courseApi.cancelCourseOrder(
+            buildJsonObject { put("orderId", orderId) }
+        ).okBody()
+    }
+
+    // ---------------------------------------------------------------- 购物车
+
+    /** 购物车列表；字段缺失按「有效」兜底，避免一个字段改动整页报错。 */
+    suspend fun getCourseCart(): CourseCart {
+        val data = courseApi.getCourseCart().okBody().payload()
+        val items = (data["items"] as? JsonArray)
+            ?.mapNotNull { it as? JsonObject }
+            ?.map { row ->
+                CourseCartItem(
+                    courseId = row.long("courseId"),
+                    title = row.str("courseName").ifBlank { row.str("title") },
+                    coverUrl = row.str("coverUrl").ifBlank { row.str("cover") },
+                    price = row.double("price"),
+                    valid = row.bool("valid", row.bool("available", true)),
+                    invalidReason = row.str("invalidReason").ifBlank { row.str("reason") }
+                )
+            }
+            .orEmpty()
+        val total = data.double("totalAmount")
+            .takeIf { it > 0 || items.none { item -> item.valid } }
+            ?: items.filter { it.valid }.sumOf { it.price }
+        return CourseCart(
+            items = items,
+            count = data.int("count", items.size),
+            validCount = data.int("validCount", items.count { it.valid }),
+            totalAmount = total
+        )
+    }
+
+    /** 加入购物车；后端对重复加购幂等。 */
+    suspend fun addCourseToCart(courseId: Long) {
+        courseApi.addCourseToCart(
+            buildJsonObject { put("courseId", courseId) }
+        ).okBody()
+    }
+
+    /** 移出购物车；后端幂等，不存在也返回成功。 */
+    suspend fun removeCourseFromCart(courseId: Long) {
+        courseApi.removeCourseFromCart(
+            buildJsonObject { put("courseId", courseId) }
+        ).okBody()
+    }
+
+    suspend fun clearCourseCart() {
+        courseApi.clearCourseCart().okBody()
+    }
+
+    /** 批量结算：只创建订单，不支付。 */
+    suspend fun checkoutCourseCart(courseIds: List<Long>): CartCheckout {
+        val ids = courseIds.distinct()
+        if (ids.isEmpty()) throw ApiException(-1, "请选择课程")
+        val data = courseApi.checkoutCourseCart(
+            buildJsonObject {
+                put("courseIds", JsonArray(ids.map { JsonPrimitive(it) }))
+            }
+        ).okBody().payload()
+        return CartCheckout(
+            payBatchNo = data.str("payBatchNo").ifBlank { data.str("batchNo") },
+            totalAmount = data.double("totalAmount"),
+            orders = parseCheckoutOrders(data)
+        )
+    }
+
+    /** 批次模拟支付：服务端整批置 PAID、逐课发权益。 */
+    suspend fun payCourseCart(payBatchNo: String): CartPaymentResult {
+        if (payBatchNo.isBlank()) throw ApiException(-1, "结算批次不存在")
+        val data = courseApi.mockPayCourseCart(
+            buildJsonObject { put("payBatchNo", payBatchNo) }
+        ).okBody().payload()
+        return CartPaymentResult(
+            payBatchNo = data.str("payBatchNo").ifBlank { payBatchNo },
+            alreadyPaid = data.bool("alreadyPaid"),
+            orders = parseCheckoutOrders(data)
+        )
+    }
+
+    private fun parseCheckoutOrders(data: JsonObject): List<CartCheckoutOrder> =
+        ((data["orders"] ?: data["orderList"]) as? JsonArray)
+            ?.mapNotNull { it as? JsonObject }
+            ?.map { row ->
+                val id = row.long("courseId")
+                CartCheckoutOrder(
+                    orderId = row.long("orderId").takeIf { it > 0 } ?: row.long("id"),
+                    orderNo = row.str("orderNo"),
+                    courseId = id,
+                    title = row.str("courseName").ifBlank {
+                        row.str("productName").ifBlank { if (id > 0) "课程 #$id" else "课程" }
+                    },
+                    payAmount = row.double("payAmount")
+                )
+            }
+            .orEmpty()
+
+    /** 退出免费/已加入课程；付费已购课后端会拒绝。 */
+    suspend fun quitCourse(courseId: Long) {
+        courseApi.quitCourse(courseId).okBody()
     }
 
     /**
@@ -164,6 +400,13 @@ class CourseRepository @Inject constructor(
             favoriteCount = course.int("favoriteCount"),
             commentCount = course.int("commentCount"),
             categoryName = course.str("categoryName"),
+            // 价格与免费标识一律取后端：前端不再按 courseId 猜价格
+            isFree = course.int("isFree"),
+            price = course.double("price"),
+            // 发布者：authorId 取公开资料，authorName 作为兜底展示
+            authorId = course.long("authorId"),
+            authorName = course.str("authorName"),
+            isJoined = course.bool("isJoined"),
             chapters = chapters,
             lessons = looseLessons
         )

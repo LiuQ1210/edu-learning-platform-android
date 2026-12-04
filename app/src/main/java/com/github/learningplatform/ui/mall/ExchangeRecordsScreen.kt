@@ -77,10 +77,10 @@ fun ExchangeRecordsScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                item { RecordsSummary(uiState.orders) }
+                item { ExchangeRecordsSummary(uiState.orders) }
 
                 items(uiState.orders, key = { it.orderId }) { order ->
-                    RecordCard(order)
+                    ExchangeRecordCard(order)
                 }
             }
         }
@@ -92,7 +92,7 @@ fun ExchangeRecordsScreen(
 // ---------------------------------------------------------------------------
 
 @Composable
-private fun RecordsSummary(orders: List<ShopOrderDto>) {
+internal fun ExchangeRecordsSummary(orders: List<ShopOrderDto>) {
     val totalPoints = orders.sumOf { it.pointsCost }
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp),
@@ -111,7 +111,7 @@ private fun RecordsSummary(orders: List<ShopOrderDto>) {
 }
 
 @Composable
-private fun RecordCard(order: ShopOrderDto) {
+internal fun ExchangeRecordCard(order: ShopOrderDto) {
     AppCard {
         Row(
             modifier = Modifier.padding(16.dp),

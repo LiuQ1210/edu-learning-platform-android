@@ -34,12 +34,15 @@ import com.github.learningplatform.ui.theme.PrimaryContainer
 import com.github.learningplatform.ui.theme.TextHint
 import com.github.learningplatform.ui.theme.TextPrimary
 
-/** 首页右下角的阿星浮动入口 */
+/** 首页右下角的阿星浮动入口；compact=true 为详情页小号版 */
 @Composable
 fun AxingFloatingEntry(
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
 ) {
+    val avatarOuter = if (compact) 46.dp else 64.dp
+    val avatarInner = if (compact) 41.dp else 58.dp
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(50))
@@ -48,32 +51,35 @@ fun AxingFloatingEntry(
     ) {
         Box(
             modifier = Modifier
-                .size(64.dp)
-                .shadow(8.dp, CircleShape)
+                .size(avatarOuter)
+                .shadow(if (compact) 6.dp else 8.dp, CircleShape)
                 .clip(CircleShape)
                 .background(MaterialTheme.colorScheme.surface)
-                .padding(3.dp),
+                .padding(if (compact) 2.dp else 3.dp),
             contentAlignment = Alignment.Center
         ) {
             AsyncImage(
                 model = AxingAvatarRes,
                 contentDescription = "AI 阿星",
                 modifier = Modifier
-                    .size(58.dp)
+                    .size(avatarInner)
                     .clip(CircleShape)
             )
         }
         Box(
             modifier = Modifier
-                .offset(y = (-9).dp)
+                .offset(y = if (compact) (-7).dp else (-9).dp)
                 .clip(RoundedCornerShape(50))
                 .background(MaterialTheme.colorScheme.surface)
                 .border(1.dp, Primary.copy(alpha = 0.25f), RoundedCornerShape(50))
-                .padding(horizontal = 9.dp, vertical = 2.dp)
+                .padding(
+                    horizontal = if (compact) 7.dp else 9.dp,
+                    vertical = if (compact) 1.dp else 2.dp
+                )
         ) {
             Text(
                 text = "AI阿星",
-                fontSize = 10.sp,
+                fontSize = if (compact) 9.sp else 10.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = Primary
             )

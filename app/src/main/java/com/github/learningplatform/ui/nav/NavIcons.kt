@@ -73,6 +73,15 @@ object NavIcons {
         "M4 10.4a1.8 1.8 0 0 1 .65 -1.38l6.2 -5.1a1.8 1.8 0 0 1 2.3 0l6.2 5.1A1.8 1.8 0 0 1 20 10.4V18a2 2 0 0 1 -2 2H6a2 2 0 0 1 -2 -2z"
     )
 
+    /** 课程：翻开的书本（描边） */
+    val CourseOutline: ImageVector = lineIcon(
+        "CourseOutline",
+        "M4 7.3C6.4 5.9 9.4 5.9 12 7.3v10.9C9.4 16.8 6.4 16.8 4 18.2z" +
+            "M20 7.3C17.6 5.9 14.6 5.9 12 7.3v10.9c2.6 -1.4 5.6 -1.4 8 0z" +
+            "M12 7.3v10.9"
+    )
+
+
     /** 视频：圆角播放键（描边） */
     val VideoOutline: ImageVector = lineIcon(
         "VideoOutline",
@@ -129,6 +138,14 @@ object NavIcons {
     val Search: ImageVector = fillIcon(
         "Search",
         "M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"
+    )
+
+    /** 购物车（描边）：顶部 Tab 入口 */
+    val CartOutline: ImageVector = lineIcon(
+        "CartOutline",
+        "M3 4.2h2.1l2.2 9.9a1.6 1.6 0 0 0 1.56 1.24h8.2a1.6 1.6 0 0 0 1.56 -1.22L20.4 7.6H6.1" +
+            "M9.6 19.2a1.05 1.05 0 1 1 -2.1 0 1.05 1.05 0 0 1 2.1 0z" +
+            "M18.3 19.2a1.05 1.05 0 1 1 -2.1 0 1.05 1.05 0 0 1 2.1 0z"
     )
 
     val Close: ImageVector = fillIcon(
@@ -269,6 +286,12 @@ object NavIcons {
     val Inbox: ImageVector = fillIcon(
         "Inbox",
         "M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 12h-4c0 1.66-1.35 3-3 3s-3-1.34-3-3H5V5h14v10z"
+    )
+
+    /** 我的订单：receipt */
+    val Receipt: ImageVector = fillIcon(
+        "Receipt",
+        "M18 17H6v-2h12v2zm0-4H6v-2h12v2zm0-4H6V7h12v2zM3 22l1.5-1.5L6 22l1.5-1.5L9 22l1.5-1.5L12 22l1.5-1.5L15 22l1.5-1.5L18 22l1.5-1.5L21 22V2l-1.5 1.5L18 2l-1.5 1.5L15 2l-1.5 1.5L12 2l-1.5 1.5L9 2l-1.5 1.5L6 2L4.5 3.5 3 2v20z"
     )
 
     /** 回到顶部：向上箭头（描边） */
