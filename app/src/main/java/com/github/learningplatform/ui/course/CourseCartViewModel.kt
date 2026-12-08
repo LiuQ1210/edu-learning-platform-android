@@ -3,7 +3,6 @@ package com.github.learningplatform.ui.course
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.learningplatform.data.repository.CourseRepository
-import com.github.learningplatform.domain.model.CartPaymentResult
 import com.github.learningplatform.domain.model.CourseCart
 import com.github.learningplatform.ui.readableMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -21,11 +20,6 @@ data class CourseCartUiState(
     val cart: CourseCart = CourseCart(),
     val selected: Set<Long> = emptySet(),
     val removing: Set<Long> = emptySet(),
-    /** 结算 + 支付过程中，防止连点 */
-    val submitting: Boolean = false,
-    /** 支付成功后的结果，用于结果弹窗 */
-    val paid: CartPaymentResult? = null,
-    val paidTotal: Double = 0.0,
     val message: String? = null
 ) {
     val selectedItems get() = cart.items.filter { it.valid && it.courseId in selected }
@@ -114,44 +108,6 @@ class CourseCartViewModel @Inject constructor(
                 )
             }
         }
-    }
-
-    /** 勾选的课一起结算并支付；任何一步失败由 message 提示，购物车保持原样。 */
-    fun checkoutAndPay() {
-        if (_uiState.value.submitting) return
-        val items = _uiState.value.selectedItems
-        if (items.isEmpty()) {
-            _uiState.value = _uiState.value.copy(message = "请选择要结算的课程")
-            return
-        }
-        val total = items.sumOf { it.price }
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(submitting = true, message = null)
-            try {
-                val checkout = courseRepository.checkoutCourseCart(items.map { it.courseId })
-                val paid = courseRepository.payCourseCart(checkout.payBatchNo)
-                _uiState.value = _uiState.value.copy(
-                    submitting = false,
-                    paid = paid,
-                    paidTotal = checkout.totalAmount.takeIf { it > 0 } ?: total,
-                    selected = emptySet()
-                )
-                load(showLoading = false)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                _uiState.value = _uiState.value.copy(
-                    submitting = false,
-                    message = e.readableMessage()
-                )
-                // 可能是“已有待支付订单”或课程失效，回读一次让 UI 与后端一致
-                load(showLoading = false)
-            }
-        }
-    }
-
-    fun consumePaid() {
-        _uiState.value = _uiState.value.copy(paid = null)
     }
 
     fun consumeMessage() {

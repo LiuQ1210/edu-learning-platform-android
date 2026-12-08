@@ -20,9 +20,17 @@ data class CourseOrder(
     val createdAt: String,
     val paymentMethod: String,
     val amount: String,
+    /** 后端原始状态：PAID / PENDING_PAYMENT / CANCELLED / COMPLETED */
+    val status: String,
+    /** 多课合并结算批次号；单课旧订单为空 */
+    val payBatchNo: String,
     /** 已付款 / 待付款 / 已取消 */
     val statusText: String
-)
+) {
+    val isPendingPayment: Boolean
+        get() = status.equals("PENDING_PAYMENT", ignoreCase = true)
+    val isBatchOrder: Boolean get() = payBatchNo.isNotBlank()
+}
 
 /** 后端订单 → UI 模型 */
 internal fun CourseOrderDto.toCourseOrder(): CourseOrder = CourseOrder(
@@ -35,6 +43,8 @@ internal fun CourseOrderDto.toCourseOrder(): CourseOrder = CourseOrder(
     createdAt = createdAt,
     paymentMethod = paymentLabel(paymentMethod),
     amount = String.format(Locale.CHINA, "¥%.2f", payAmount),
+    status = status,
+    payBatchNo = payBatchNo,
     statusText = statusText.ifBlank {
         when (status.uppercase(Locale.ROOT)) {
             "PAID" -> "已付款"

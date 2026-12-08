@@ -2,7 +2,8 @@ package com.github.learningplatform.ui.course
 
 import com.github.learningplatform.data.remote.dto.CourseDetailDto
 import com.github.learningplatform.data.remote.dto.CourseDto
-import java.util.Locale
+import java.math.BigDecimal
+import java.math.RoundingMode
 
 // ---------------------------------------------------------------------------
 // 课程价格：一律取后端 learning_course.price / is_free
@@ -25,7 +26,9 @@ fun coursePriceOf(course: CourseDto): Double? = coursePriceOf(course.price, cour
 
 fun coursePriceOf(detail: CourseDetailDto): Double? = coursePriceOf(detail.price, detail.isFree == 1)
 
-/** 整数价不带小数（69），非整数保留一位（49.9） */
+/** 整数价不带小数（69），最多保留两位小数（49.9 / 99.99），避免 99.99 被四舍五入成 100.0 */
 fun formatCoursePrice(price: Double): String =
-    if (price % 1.0 == 0.0) price.toInt().toString()
-    else String.format(Locale.CHINA, "%.1f", price)
+    BigDecimal.valueOf(price)
+        .setScale(2, RoundingMode.HALF_UP)
+        .stripTrailingZeros()
+        .toPlainString()

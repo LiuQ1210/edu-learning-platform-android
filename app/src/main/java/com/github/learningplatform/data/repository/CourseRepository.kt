@@ -26,12 +26,16 @@ import com.github.learningplatform.data.remote.dto.PlayInfoDto
 import com.github.learningplatform.data.remote.dto.TableDataInfo
 import com.github.learningplatform.domain.model.CartCheckout
 import com.github.learningplatform.domain.model.CartCheckoutOrder
+import com.github.learningplatform.domain.model.CartConfirm
+import com.github.learningplatform.domain.model.CartConfirmItem
+import com.github.learningplatform.domain.model.CartPaymentMethod
 import com.github.learningplatform.domain.model.CartPaymentResult
 import com.github.learningplatform.domain.model.CourseCart
 import com.github.learningplatform.domain.model.CourseCartItem
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import javax.inject.Inject
@@ -130,23 +134,30 @@ class CourseRepository @Inject constructor(
         val table = courseApi.getCourseOrders(pageNum, pageSize).okTable()
         return PageData(
             total = table.total,
-            list = table.rows.map { row ->
-                CourseOrderDto(
-                    orderId = row.long("orderId"),
-                    orderNo = row.str("orderNo"),
-                    courseId = row.long("productId"),
-                    title = row.str("productName"),
-                    coverUrl = row.str("coverUrl"),
-                    sellerName = row.str("sellerName"),
-                    payAmount = row.double("payAmount"),
-                    paymentMethod = row.str("paymentMethod"),
-                    createdAt = row.str("createTime"),
-                    status = row.str("orderStatus"),
-                    statusText = row.str("orderStatusText")
-                )
-            }
+            list = table.rows.map { it.toCourseOrderDto() }
         )
     }
+
+    /** 单笔订单详情：老订单列表若没回 payBatchNo，用它补齐批次号。 */
+    suspend fun getCourseOrderDetail(orderId: Long): CourseOrderDto {
+        if (orderId <= 0) throw ApiException(-1, "订单ID不合法")
+        return courseApi.getCourseOrderDetail(orderId).okBody().payload().toCourseOrderDto()
+    }
+
+    private fun JsonObject.toCourseOrderDto(): CourseOrderDto = CourseOrderDto(
+        orderId = long("orderId"),
+        orderNo = str("orderNo"),
+        courseId = long("productId").takeIf { it > 0 } ?: long("courseId"),
+        title = str("productName").ifBlank { str("courseName") },
+        coverUrl = str("coverUrl"),
+        sellerName = str("sellerName"),
+        payAmount = double("payAmount"),
+        paymentMethod = str("paymentMethod"),
+        payBatchNo = str("payBatchNo"),
+        createdAt = str("createTime"),
+        status = str("orderStatus"),
+        statusText = str("orderStatusText")
+    )
 
     /** 免费课程加入（后端 `POST /api/v1/course/{courseId}/join`），付费课程由后端返回「请先下单」 */
     suspend fun joinCourse(courseId: Long) {
@@ -239,6 +250,14 @@ class CourseRepository @Inject constructor(
         ).okBody()
     }
 
+    /** 单课待支付订单支付；重复支付由后端按幂等返回。 */
+    suspend fun payCourseOrder(orderId: Long) {
+        if (orderId <= 0) throw ApiException(-1, "订单ID不合法")
+        courseApi.mockPayCourseOrder(
+            buildJsonObject { put("orderId", orderId) }
+        ).okBody()
+    }
+
     // ---------------------------------------------------------------- 购物车
 
     /** 购物车列表；字段缺失按「有效」兜底，避免一个字段改动整页报错。 */
@@ -284,6 +303,66 @@ class CourseRepository @Inject constructor(
 
     suspend fun clearCourseCart() {
         courseApi.clearCourseCart().okBody()
+    }
+
+    /**
+     * 订单确认页数据：`POST /mall/course/cart/confirm`。
+     *
+     * 只校验课程当前是否可购买并计算金额，不生成订单；课程下架、未审核、
+     * 免费课、本人课程、已拥有都会由后端直接返回业务错误。
+     */
+    suspend fun confirmCourseCart(courseIds: List<Long>): CartConfirm {
+        val ids = courseIds.distinct()
+        if (ids.isEmpty()) throw ApiException(-1, "请选择课程")
+        val data = courseApi.confirmCourseCart(
+            buildJsonObject {
+                put("courseIds", JsonArray(ids.map { JsonPrimitive(it) }))
+            }
+        ).okBody().payload()
+
+        val items = (data["items"] as? JsonArray)
+            ?.mapNotNull { it as? JsonObject }
+            ?.map { row ->
+                CartConfirmItem(
+                    courseId = row.long("courseId"),
+                    title = row.str("courseName").ifBlank {
+                        row.str("title").ifBlank { "课程 #${row.long("courseId")}" }
+                    },
+                    coverUrl = row.str("coverUrl"),
+                    price = row.double("price"),
+                    authorId = row.long("authorId"),
+                    authorName = row.str("authorName")
+                )
+            }
+            .orEmpty()
+
+        val methods = (data["paymentMethods"] as? JsonArray)
+            ?.mapNotNull { it as? JsonObject }
+            ?.map { row ->
+                CartPaymentMethod(
+                    code = row.str("code"),
+                    name = row.str("name").ifBlank { row.str("code") },
+                    enabled = row.bool("enabled", true),
+                    description = row.str("description")
+                )
+            }
+            .orEmpty()
+
+        return CartConfirm(
+            orderType = data.str("orderType"),
+            currency = data.str("currency").ifBlank { "CNY" },
+            items = items,
+            count = data.int("count", items.size),
+            totalAmount = data.double("totalAmount"),
+            discountAmount = data.double("discountAmount"),
+            payAmount = data.double("payAmount").takeIf { data.containsKey("payAmount") }
+                ?: data.double("totalAmount"),
+            hasPendingOrder = data.bool("hasPendingOrder"),
+            pendingOrderCount = data.int("pendingOrderCount"),
+            payMode = data.str("payMode"),
+            mockPayEnabled = data.bool("mockPayEnabled", data.str("payMode") == "mock"),
+            paymentMethods = methods
+        )
     }
 
     /** 批量结算：只创建订单，不支付。 */
@@ -407,6 +486,10 @@ class CourseRepository @Inject constructor(
             authorId = course.long("authorId"),
             authorName = course.str("authorName"),
             isJoined = course.bool("isJoined"),
+            // 老后端可能没有该字段：保留 null，让 UI 走旧判断；新后端 true/false 为准
+            videoLocked = course["videoLocked"]?.let {
+                (it as? JsonPrimitive)?.booleanOrNull
+            },
             chapters = chapters,
             lessons = looseLessons
         )

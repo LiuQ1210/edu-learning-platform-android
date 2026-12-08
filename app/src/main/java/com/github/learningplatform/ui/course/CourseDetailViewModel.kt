@@ -55,14 +55,26 @@ data class CourseDetailUiState(
     val message: String? = null
 ) {
     /**
+     * 后端是否把整门课的视频锁住。
+     *
+     * 新后端 `videoLocked` 是权威值：true 时所有章节的 videoUrl 都已被置空，
+     * 前端不能再放“试看”。老后端没返回该字段时，回退到免费/已加入判断。
+     */
+    fun isLocked(detail: CourseDetailDto): Boolean =
+        detail.videoLocked ?: !(detail.isFree == 1 || detail.isJoined)
+
+    /**
      * 是否可直接播放。
      *
-     * 判定依据（v3 文档 6.3）：整门免费、已加入课程、或该节标记为免费试看。
-     * 缺了「免费试看」这一条，付费课程的试看小节会被客户端提前拦下来，
-     * 用户点不动任何一节，而后端本来是允许的（3003 只针对未加入且不可试看）。
+     * 有 `videoLocked` 时完全听后端：true 全锁，false 全开（免费/已购/作者/管理员）。
+     * 老后端没有该字段时才用免费、已加入或课时免费试看做兜底。
      */
     fun hasPlayPermission(detail: CourseDetailDto, lessonIsFree: Boolean = false): Boolean =
-        detail.isFree == 1 || detail.isJoined || lessonIsFree
+        when (detail.videoLocked) {
+            true -> false
+            false -> true
+            null -> detail.isFree == 1 || detail.isJoined || lessonIsFree
+        }
 }
 
 @HiltViewModel

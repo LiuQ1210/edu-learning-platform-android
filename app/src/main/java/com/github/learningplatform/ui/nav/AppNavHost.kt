@@ -51,6 +51,7 @@ import com.github.learningplatform.ui.checkin.TaskCenterTarget
 import com.github.learningplatform.ui.community.CommunityScreen
 import com.github.learningplatform.ui.course.CategoryAllScreen
 import com.github.learningplatform.ui.course.CourseCartScreen
+import com.github.learningplatform.ui.course.CourseCheckoutScreen
 import com.github.learningplatform.ui.course.CourseDetailScreen
 import com.github.learningplatform.ui.course.HomeScreen
 import com.github.learningplatform.ui.course.SearchScreen
@@ -509,8 +510,36 @@ fun MainScaffold(
                 CourseCartScreen(
                     onBack = { navController.popBackStack() },
                     onOpenCourse = { courseId -> navController.navigate(Routes.courseDetail(courseId)) },
+                    onCheckout = { courseIds ->
+                        navController.navigate(Routes.courseCheckout(courseIds))
+                    }
+                )
+            }
+
+            composable(
+                route = Routes.COURSE_CHECKOUT,
+                arguments = listOf(
+                    navArgument("courseIds") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    }
+                )
+            ) { entry ->
+                val courseIds = entry.arguments
+                    ?.getString("courseIds")
+                    .orEmpty()
+                    .split(",")
+                    .mapNotNull { it.trim().toLongOrNull() }
+                    .filter { it > 0 }
+                    .distinct()
+                CourseCheckoutScreen(
+                    courseIds = courseIds,
+                    onBack = { navController.popBackStack() },
+                    onOpenCourse = { courseId -> navController.navigate(Routes.courseDetail(courseId)) },
                     onOpenOrders = {
                         navController.navigate(Routes.MY_ORDERS) {
+                            // 支付完成后购物车已无这些课，回退时不要停在空购物车
+                            popUpTo(Routes.COURSE_CART) { inclusive = true }
                             launchSingleTop = true
                         }
                     }
@@ -622,7 +651,7 @@ fun MainScaffold(
                 )
             }
 
-            // 我的订单：课程订单（前端演示）+ 积分兑换（后端 /shop/order/list）
+            // 我的订单：课程订单 + 积分兑换（都走后端，按当前登录用户过滤）
             composable(Routes.MY_ORDERS) {
                 MyOrdersScreen(
                     onBack = { navController.popBackStack() },

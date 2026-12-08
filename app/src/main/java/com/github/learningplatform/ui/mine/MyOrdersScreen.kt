@@ -18,19 +18,28 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,10 +71,19 @@ fun MyOrdersScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var tab by remember { mutableIntStateOf(0) }
+    var cancelTarget by remember { mutableStateOf<CourseOrder?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(uiState.courseMessage) {
+        val text = uiState.courseMessage ?: return@LaunchedEffect
+        viewModel.consumeCourseMessage()
+        snackbarHostState.showSnackbar(text)
+    }
 
     Scaffold(
-        containerColor = androidx.compose.ui.graphics.Color.Transparent,
+        containerColor = Color.Transparent,
         modifier = Modifier.background(pageGradientBrush(strong = true)),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = { BackTopBar(title = "我的订单", onBack = onBack) }
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
@@ -75,7 +93,10 @@ fun MyOrdersScreen(
                     loading = uiState.courseLoading,
                     error = uiState.courseError,
                     orders = uiState.courseOrders,
+                    actionOrderId = uiState.courseActionOrderId,
                     onOpenCourse = onOpenCourse,
+                    onPay = viewModel::payCourseOrder,
+                    onCancel = { cancelTarget = it },
                     onRetry = viewModel::load
                 )
                 else -> ExchangeOrdersTab(
@@ -86,6 +107,25 @@ fun MyOrdersScreen(
                 )
             }
         }
+    }
+
+    cancelTarget?.let { order ->
+        AlertDialog(
+            onDismissRequest = { cancelTarget = null },
+            title = { Text("取消订单") },
+            text = {
+                Text("取消后该订单不可再支付，需要重新下单。确认取消《${order.title}》？")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    cancelTarget = null
+                    viewModel.cancelCourseOrder(order)
+                }) { Text("取消订单", color = Color(0xFFE05656)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { cancelTarget = null }) { Text("再想想") }
+            }
+        )
     }
 }
 
@@ -135,7 +175,10 @@ private fun CourseOrdersTab(
     loading: Boolean,
     error: String?,
     orders: List<CourseOrder>,
+    actionOrderId: Long?,
     onOpenCourse: (Long) -> Unit,
+    onPay: (CourseOrder) -> Unit,
+    onCancel: (CourseOrder) -> Unit,
     onRetry: () -> Unit
 ) {
     when {
@@ -160,14 +203,31 @@ private fun CourseOrdersTab(
                 )
             }
             items(orders, key = { it.orderId }) { order ->
-                CourseOrderCard(order = order, onClick = { onOpenCourse(order.courseId) })
+                CourseOrderCard(
+                    order = order,
+                    actionBusy = actionOrderId == order.orderId,
+                    onClick = { onOpenCourse(order.courseId) },
+                    onPay = { onPay(order) },
+                    onCancel = { onCancel(order) }
+                )
             }
         }
     }
 }
 
 @Composable
-private fun CourseOrderCard(order: CourseOrder, onClick: () -> Unit) {
+private fun CourseOrderCard(
+    order: CourseOrder,
+    actionBusy: Boolean,
+    onClick: () -> Unit,
+    onPay: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val statusColor = when {
+        order.isPendingPayment -> Color(0xFFE08A00)
+        order.status.equals("CANCELLED", ignoreCase = true) -> TextHint
+        else -> Primary
+    }
     AppCard(modifier = Modifier.clickable(onClick = onClick)) {
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
             Row {
@@ -215,7 +275,7 @@ private fun CourseOrderCard(order: CourseOrder, onClick: () -> Unit) {
                     text = order.statusText,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
-                    color = Primary
+                    color = statusColor
                 )
             }
 
@@ -242,6 +302,40 @@ private fun CourseOrderCard(order: CourseOrder, onClick: () -> Unit) {
             OrderInfoRow("订单号", order.orderNo)
             OrderInfoRow("下单时间", order.createdAt)
             OrderInfoRow("支付方式", order.paymentMethod)
+
+            if (order.isPendingPayment) {
+                Spacer(Modifier.height(8.dp))
+                HorizontalDivider(color = Divider.copy(alpha = 0.4f))
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (order.isBatchOrder) {
+                        Text(
+                            "合并结算，需整批支付",
+                            fontSize = 11.sp,
+                            color = TextHint
+                        )
+                    } else {
+                        TextButton(
+                            onClick = onCancel,
+                            enabled = !actionBusy,
+                            contentPadding = PaddingValues(horizontal = 4.dp)
+                        ) {
+                            Text("取消订单", color = TextSecondary, fontSize = 13.sp)
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Button(
+                        onClick = onPay,
+                        enabled = !actionBusy,
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(containerColor = Primary),
+                        modifier = Modifier.height(34.dp),
+                        contentPadding = PaddingValues(horizontal = 18.dp)
+                    ) {
+                        Text(if (actionBusy) "支付中..." else "去支付", fontSize = 13.sp)
+                    }
+                }
+            }
         }
     }
 }

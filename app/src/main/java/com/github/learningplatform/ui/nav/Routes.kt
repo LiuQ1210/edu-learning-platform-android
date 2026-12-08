@@ -27,6 +27,7 @@ object Routes {
     // ---- 课程 ----
     const val COURSE_DETAIL = "course_detail/{courseId}"
     const val COURSE_CART = "course_cart"
+    const val COURSE_CHECKOUT = "course_checkout?courseIds={courseIds}"
     const val SEARCH = "search?categoryId={categoryId}&keyword={keyword}&type={type}"
     const val CATEGORY_ALL = "category_all"
 
@@ -84,7 +85,7 @@ object Routes {
     /** 这些页面属于主框架（有底栏，Tab 切换动画共享），其余为全屏页 */
     val mainRoutes: Set<String> = setOf(
         HOME, VIDEO, COMMUNITY, PROFILE,
-        COURSE_DETAIL, COURSE_CART, SEARCH, CATEGORY_ALL,
+        COURSE_DETAIL, COURSE_CART, COURSE_CHECKOUT, SEARCH, CATEGORY_ALL,
         ARTICLE_DETAIL, ARTICLE_PUBLISH, ARTICLE_EDIT, TAG_ARTICLES, BLOG_HOME,
         EDIT_PROFILE, MY_COURSES, MY_FAVORITES, MY_LIKES, MY_DOWNLOADS, WATCH_HISTORY,
         NOTES, NOTE_DETAIL, TODOS, SETTINGS, CHANGE_PASSWORD, FOLLOWING, FANS, AGREEMENT
@@ -97,6 +98,10 @@ object Routes {
         "search?categoryId=${categoryId ?: 0L}&keyword=${keyword.orEmpty()}&type=$type"
 
     fun courseDetail(courseId: Long) = "course_detail/$courseId"
+
+    /** 订单确认页：把购物车勾选的课程 id 用逗号带上 */
+    fun courseCheckout(courseIds: List<Long>) =
+        "course_checkout?courseIds=${courseIds.distinct().joinToString(",")}"
     fun articleDetail(articleId: Long) = "article_detail/$articleId"
 
     /** 观看历史：默认落哪个 tab（1 文章 / 2 课程 / 3 视频） */
