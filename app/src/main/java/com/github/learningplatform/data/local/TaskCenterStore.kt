@@ -133,8 +133,13 @@ class TaskCenterStore @Inject constructor(
      *
      * @param awardedPoints 服务端本次实际入账积分；为 0 表示重复观看或已达每日上限，
      * 本地不再累加广告分，仅记录该广告今日已看过，避免重复点击。
+     * @param dailyLimit    服务端返回的每日上限；本地只做展示兜底，不能用客户端的固定 3 条。
      */
-    suspend fun applyAdResult(adId: String, awardedPoints: Int): TaskRewardResult = mutex.withLock {
+    suspend fun applyAdResult(
+        adId: String,
+        awardedPoints: Int,
+        dailyLimit: Int = TaskCenterRules.AD_DAILY_LIMIT
+    ): TaskRewardResult = mutex.withLock {
         if (adId.isBlank()) return@withLock TaskRewardResult()
         val today = today()
         val prefs = context.appDataStore.data.first()
@@ -145,7 +150,7 @@ class TaskCenterStore @Inject constructor(
             emptySet()
         }
         if (adId in todayAdIds) return@withLock TaskRewardResult(alreadyDone = true)
-        if (todayAdIds.size >= TaskCenterRules.AD_DAILY_LIMIT) {
+        if (todayAdIds.size >= dailyLimit.coerceAtLeast(1)) {
             return@withLock TaskRewardResult(capped = true)
         }
 

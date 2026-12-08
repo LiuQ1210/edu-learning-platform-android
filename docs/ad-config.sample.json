@@ -1,0 +1,88 @@
+{
+  "schemaVersion": 1,
+  "version": 13,
+  "ttlSeconds": 300,
+  "serverTime": "2026-12-07T09:00:00+08:00",
+  "global": {
+    "enabled": true,
+    "autoPlayEnabled": true,
+    "frequency": {
+      "minIntervalSeconds": 60,
+      "maxPerSession": 3,
+      "maxPerDay": 10
+    }
+  },
+  "rollout": {
+    "minAppVersion": "1.0.0",
+    "maxAppVersion": null,
+    "channel": null,
+    "percent": 100
+  },
+  "slots": [
+    {
+      "slotCode": "startup_splash",
+      "slotName": "启动开屏",
+      "takuPlacementId": "tk_splash_xxxxxxxx",
+      "type": "splash",
+      "scene": "startup",
+      "enabled": true,
+      "sort": 1,
+      "policy": {
+        "waitTimeoutMs": 3500,
+        "minShowMs": 900,
+        "safetyTimeoutMs": 8000,
+        "maxPerDay": 2,
+        "firstLaunchOnly": true,
+        "wifiOnly": false
+      }
+    },
+    {
+      "slotCode": "video_feed_reward",
+      "slotName": "短视频流激励视频",
+      "takuPlacementId": "tk_reward_xxxxxxxx",
+      "type": "reward",
+      "scene": "video",
+      "enabled": true,
+      "sort": 2,
+      "policy": {
+        "points": 10,
+        "dailyLimit": 3,
+        "minWatchSeconds": 15,
+        "intervalVideos": 5,
+        "autoPlay": true,
+        "countdownSeconds": 3,
+        "readyTimeoutMs": 5000,
+        "allowSkip": true,
+        "maxAutoPerSession": 3,
+        "wifiOnlyAutoPlay": false,
+        "showWhenLimitReached": false
+      }
+    },
+    {
+      "slotCode": "home_feed_native",
+      "slotName": "首页信息流原生",
+      "takuPlacementId": "tk_home_native_xxxxxxxx",
+      "type": "native",
+      "scene": "home",
+      "enabled": true,
+      "sort": 3,
+      "policy": {
+        "position": 1,
+        "heightDp": 96
+      }
+    },
+    {
+      "slotCode": "community_feed_native",
+      "slotName": "社区信息流原生",
+      "takuPlacementId": "tk_community_native_xxxxxxxx",
+      "type": "native",
+      "scene": "community",
+      "enabled": true,
+      "sort": 4,
+      "policy": {
+        "position": 3,
+        "heightDp": 96
+      }
+    }
+  ]
+}

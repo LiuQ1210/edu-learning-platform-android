@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -42,7 +41,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -50,7 +48,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -72,7 +69,6 @@ import com.github.learningplatform.domain.model.TaskCenterRules
 import com.github.learningplatform.ui.nav.NavIcons
 import com.github.learningplatform.ui.theme.AccentYellow
 import com.github.learningplatform.ui.theme.BrandGradient
-import com.github.learningplatform.ui.theme.Divider
 import com.github.learningplatform.ui.theme.LocalAppDarkTheme
 import com.github.learningplatform.ui.theme.Primary
 import com.github.learningplatform.ui.theme.Success
@@ -80,7 +76,6 @@ import com.github.learningplatform.ui.theme.TextHint
 import com.github.learningplatform.ui.theme.TextPrimary
 import com.github.learningplatform.ui.theme.TextSecondary
 import com.github.learningplatform.ui.theme.pageGradientBrush
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -109,6 +104,9 @@ fun CheckinTaskScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val progress by viewModel.taskProgress.collectAsStateWithLifecycle()
+    val adPolicy = TakuAds.config.rewardPolicy
+    val adDailyLimit = adPolicy.dailyLimit.coerceAtLeast(1)
+    val adReachedLimit = progress.adCount >= adDailyLimit
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -264,28 +262,29 @@ fun CheckinTaskScreen(
                 )
             }
 
+            if (TakuAds.rewardConfigured) {
             item {
                 DailyTaskRow(
                     icon = NavIcons.Visibility,
                     tint = Color(0xFFB07A00),
                     wash = AccentYellow.copy(alpha = 0.16f),
                     title = "观看广告",
-                    rule = "完整看完一条广告 +${TaskCenterRules.AD_REWARD} 分，每天最多 ${TaskCenterRules.AD_DAILY_LIMIT} 条；不占内容 50 分额度",
+                    rule = "完整看完一条广告 +${adPolicy.points} 分，每天最多 $adDailyLimit 条；不占内容 50 分额度",
                     progressText = when {
                         progress.adCount > 0 ->
-                            "今日已看 ${progress.adCount}/${TaskCenterRules.AD_DAILY_LIMIT} 条 · +${progress.adPoints} 积分"
-                        progress.adReachedLimit -> "今日 ${TaskCenterRules.AD_DAILY_LIMIT} 条广告任务已完成"
+                            "今日已看 ${progress.adCount}/$adDailyLimit 条 · +${progress.adPoints} 积分"
+                        adReachedLimit -> "今日 $adDailyLimit 条广告任务已完成"
                         else -> "同一广告每天只计 1 次"
                     },
-                    pointsLabel = "+${TaskCenterRules.AD_REWARD}",
+                    pointsLabel = "+${adPolicy.points}",
                     actionText = when {
                         adInFlight -> "播放中"
-                        progress.adReachedLimit -> "已完成"
+                        adReachedLimit -> "已完成"
                         progress.adCount > 0 -> "再看一条"
                         else -> "去观看"
                     },
-                    actionEnabled = !progress.adReachedLimit && !adInFlight,
-                    done = progress.adReachedLimit,
+                    actionEnabled = !adReachedLimit && !adInFlight,
+                    done = adReachedLimit,
                     onClick = {
                         if (adInFlight) return@DailyTaskRow
                         val activity = context.findActivity()
@@ -299,8 +298,7 @@ fun CheckinTaskScreen(
                                 try {
                                     when (val outcome = TakuAds.playReward(activity)) {
                                         is TakuAds.RewardOutcome.Completed ->
-                                            // 上报秒数由 ViewModel 统一按后端最小 15 秒口径取值
-                                            viewModel.watchAd(outcome.showId)
+                                            viewModel.watchAd(outcome.showId, outcome.seconds)
                                         TakuAds.RewardOutcome.ClosedEarly ->
                                             snackbarHostState.showSnackbar("完整观看广告才能获得积分")
                                         TakuAds.RewardOutcome.NotReady ->
@@ -316,8 +314,9 @@ fun CheckinTaskScreen(
                     }
                 )
             }
+            }
 
-            item { DailyCapCard(progress = progress) }
+            item { DailyCapCard(progress = progress, adDailyLimit = adDailyLimit) }
 
             item { RulesEntryCard(onClick = onOpenRules) }
 
@@ -910,9 +909,9 @@ private fun PointsBadge(label: String) {
 }
 
 @Composable
-private fun DailyCapCard(progress: DailyTaskProgress) {
+private fun DailyCapCard(progress: DailyTaskProgress, adDailyLimit: Int) {
     val allContentDone = progress.contentReachedCap
-    val allAdDone = progress.adReachedLimit
+    val allAdDone = progress.adCount >= adDailyLimit
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
@@ -962,7 +961,7 @@ private fun DailyCapCard(progress: DailyTaskProgress) {
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "观看广告：今日 ${progress.adCount}/${TaskCenterRules.AD_DAILY_LIMIT} 条，+${progress.adPoints} 分（不占内容额度）",
+                    text = "观看广告：今日 ${progress.adCount}/$adDailyLimit 条，+${progress.adPoints} 分（不占内容额度）",
                     fontSize = 11.sp,
                     color = TextSecondary
                 )
@@ -1057,116 +1056,6 @@ private fun RuleButton(onClick: () -> Unit) {
             .background(Primary.copy(alpha = 0.12f))
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 6.dp)
-    )
-}
-
-// ---------------------------------------------------------------------------
-// 广告观看（占位）
-// ---------------------------------------------------------------------------
-
-/** 占位广告内容 id：同一广告每天只计一次，每天最多 3 条 */
-private val AD_CONTENT_IDS = listOf("rewarded_ad_001", "rewarded_ad_002", "rewarded_ad_003")
-
-@Composable
-private fun AdWatchDialog(
-    availableCount: Int,
-    onDismiss: () -> Unit,
-    onClaim: () -> Unit
-) {
-    var remaining by remember { mutableIntStateOf(TaskCenterRules.AD_WATCH_SECONDS) }
-
-    LaunchedEffect(Unit) {
-        while (remaining > 0) {
-            delay(1_000)
-            remaining -= 1
-        }
-    }
-
-    val finished = remaining <= 0
-    val reward = TaskCenterRules.AD_REWARD
-
-    AlertDialog(
-        onDismissRequest = { if (finished) onDismiss() },
-        title = { Text("观看广告", fontWeight = FontWeight.Bold) },
-        text = {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(150.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(
-                            Brush.linearGradient(
-                                listOf(Color(0xFF6D8BFF), Color(0xFF2F5BD6))
-                            )
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            "精品课程推荐",
-                            color = Color.White,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            "广告",
-                            color = Color.White.copy(alpha = 0.65f),
-                            fontSize = 11.sp,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color.White.copy(alpha = 0.18f))
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(14.dp))
-                ThinProgressBar(
-                    fraction = (TaskCenterRules.AD_WATCH_SECONDS - remaining).toFloat() / TaskCenterRules.AD_WATCH_SECONDS,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp),
-                    trackColor = Divider,
-                    barColor = Primary
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = if (finished) {
-                        "广告已看完，可领取 +$reward 积分"
-                    } else {
-                        "广告播放中，还需 $remaining 秒"
-                    },
-                    fontSize = 12.sp,
-                    color = if (finished) Success else TextSecondary
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "今日还可观看 $availableCount/${TaskCenterRules.AD_DAILY_LIMIT} 条广告",
-                    fontSize = 11.sp,
-                    color = TextHint
-                )
-                if (availableCount <= 0) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "今日 ${TaskCenterRules.AD_DAILY_LIMIT} 条广告任务已完成，本次不再加分",
-                        fontSize = 11.sp,
-                        color = TextHint
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onClaim, enabled = finished && availableCount > 0) {
-                Text("领取 +$reward 积分")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, enabled = finished) {
-                Text("关闭")
-            }
-        }
     )
 }
 
