@@ -1,6 +1,5 @@
 package com.github.learningplatform.data.demo
 
-import com.github.learningplatform.data.remote.dto.AdSlotDto
 import com.github.learningplatform.data.remote.dto.ArticleDto
 import com.github.learningplatform.data.remote.dto.ArticleTagDto
 import com.github.learningplatform.data.remote.dto.CategoryNodeDto
@@ -175,14 +174,6 @@ object DemoData {
                 priority = 3, status = 1, createTime = "2026-09-08 08:00:00"
             )
         )
-    )
-
-    // ---------------------------------------------------------------- 广告位（未提供）
-
-    val adSlots: List<AdSlotDto> = listOf(
-        AdSlotDto("startup_splash", "开屏广告", "TAKU_SLOT_SPLASH_001", 4),
-        AdSlotDto("community_home_banner", "社区主页轮播广告", "TAKU_SLOT_COMM_BANNER_001", 1),
-        AdSlotDto("video_home_banner", "视频主页轮播广告", "TAKU_SLOT_VIDEO_BANNER_001", 1)
     )
 
     // ---------------------------------------------------------------- 课程评分（后端未提供，假数据）
