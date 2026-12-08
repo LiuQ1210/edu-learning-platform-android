@@ -67,6 +67,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import com.github.learningplatform.data.ad.AdSlotPolicy
 import com.github.learningplatform.data.ad.TakuAds
 import com.github.learningplatform.data.ad.findActivity
 import com.github.learningplatform.data.remote.dto.CommentDto
@@ -88,20 +89,17 @@ import com.github.learningplatform.ui.theme.TextSecondary
 import com.github.learningplatform.ui.theme.pageGradientBrush
 import java.util.Locale
 
-/** 每看这么多条视频，插入一屏激励广告入口 */
+/** 每看这么多条视频，插入一屏激励广告入口（后端未下发策略时的兜底） */
 private const val AD_INTERVAL_VIDEOS = 5
 
-/** 刷到广告页后，自动拉起激励视频前的倒计时秒数 */
-private const val AUTO_PLAY_COUNTDOWN_SECONDS = 3
-
-/** 自动播前等待广告库存的最长时间；超时就退回手动点击，避免一直卡在广告页 */
+/** 自动播前等待广告库存的最长时间（后端未下发策略时的兜底） */
 private const val AUTO_PLAY_READY_TIMEOUT_MS = 5_000L
 
 /** 短视频流的分页内容：视频页 or 激励广告入口页 */
 private sealed interface FeedItem {
     data class Video(val course: CourseDto) : FeedItem
 
-    /** 激励广告必须用户点击才播放，这一页只提供入口，不自动拉起广告 */
+    /** 激励广告页：是否自动拉起、倒计时/跳过/频控由后端配置决定 */
     data object Ad : FeedItem
 }
 
@@ -123,6 +121,8 @@ fun VideoScreen(
     val scope = rememberCoroutineScope()
     // 用户主动“跳过”的广告页不再自动播；滑回来也不弹，但手动按钮仍然可用
     val skippedAdPages = remember { mutableStateListOf<Int>() }
+    // 本次进入视频页后的自动拉起次数，对应后端 maxAutoPerSession
+    var autoPlayCount by remember { mutableStateOf(0) }
 
     // 点赞/收藏/分享失败都会写 message，必须在画面上可见（黑底视频流里没有别的位置）
     LaunchedEffect(uiState.message) {
@@ -149,15 +149,30 @@ fun VideoScreen(
                 onRefresh = viewModel::refresh,
                 modifier = Modifier.fillMaxSize()
             ) {
-                // 每 5 条视频后插一屏激励广告入口；分页下标到视频下标的映射也在这里算好，
-                // 后续浏览上报、定位、预加载都按视频下标走
-                val feedItems = remember(uiState.videos) {
+                // 每 N 条视频后插一屏激励广告入口；N、是否插、每日上限都来自后端配置。
+                // 分页下标到视频下标的映射也在这里算好，后续浏览上报、定位、预加载都按视频下标走。
+                val rewardSlot = TakuAds.config.reward
+                val rewardPolicy = rewardSlot?.policy
+                val adInterval = (rewardPolicy?.intervalVideos ?: AD_INTERVAL_VIDEOS).coerceAtLeast(1)
+                val adDailyLimit = (rewardPolicy?.dailyLimit ?: TaskCenterRules.AD_DAILY_LIMIT)
+                    .coerceAtLeast(1)
+                val showWhenLimitReached = rewardPolicy?.showWhenLimitReached ?: true
+                val adLimitReached = taskProgress.adCount >= adDailyLimit
+                val feedItems = remember(
+                    uiState.videos,
+                    rewardSlot?.takuPlacementId,
+                    adInterval,
+                    adDailyLimit,
+                    showWhenLimitReached,
+                    adLimitReached,
+                ) {
                     buildList {
                         uiState.videos.forEachIndexed { index, course ->
                             add(FeedItem.Video(course))
                             val afterVideoCount = index + 1
-                            if (TakuAds.rewardConfigured &&
-                                afterVideoCount % AD_INTERVAL_VIDEOS == 0
+                            if (rewardSlot != null &&
+                                afterVideoCount % adInterval == 0 &&
+                                (!adLimitReached || showWhenLimitReached)
                             ) {
                                 add(FeedItem.Ad)
                             }
@@ -205,8 +220,13 @@ fun VideoScreen(
                         is FeedItem.Ad -> VideoRewardAdPage(
                             isActive = page == pagerState.currentPage,
                             isSettled = page == pagerState.settledPage,
-                            autoPlayAllowed = page !in skippedAdPages,
+                            pageAllowed = page !in skippedAdPages,
+                            autoPlayAllowed = page !in skippedAdPages &&
+                                TakuAds.config.autoPlayEffective &&
+                                autoPlayCount < (rewardPolicy?.maxAutoPerSession ?: 3),
+                            policy = rewardPolicy ?: AdSlotPolicy(),
                             progress = taskProgress,
+                            onAutoPlayed = { autoPlayCount++ },
                             onSkip = {
                                 if (page !in skippedAdPages) skippedAdPages.add(page)
                                 scope.launch {
@@ -274,8 +294,11 @@ fun VideoScreen(
 private fun VideoRewardAdPage(
     isActive: Boolean,
     isSettled: Boolean,
+    pageAllowed: Boolean,
     autoPlayAllowed: Boolean,
+    policy: AdSlotPolicy,
     progress: DailyTaskProgress,
+    onAutoPlayed: () -> Unit,
     onSkip: () -> Unit,
     onClaim: (adId: String, seconds: Int) -> Unit
 ) {
@@ -286,6 +309,13 @@ private fun VideoRewardAdPage(
     var autoPlayed by remember { mutableStateOf(false) }
     var skipped by remember { mutableStateOf(false) }
     var outcome by remember { mutableStateOf<TakuAds.RewardOutcome?>(null) }
+
+    val adDailyLimit = policy.dailyLimit.coerceAtLeast(1)
+    val reachedLimit = progress.adCount >= adDailyLimit
+    val remainingAdCount = (adDailyLimit - progress.adCount).coerceAtLeast(0)
+    val countdownSeconds = policy.countdownSeconds.coerceAtLeast(0)
+    val readyTimeoutMs = policy.readyTimeoutMs.takeIf { it > 0 } ?: AUTO_PLAY_READY_TIMEOUT_MS.toInt()
+    val allowSkip = policy.allowSkip
 
     // 后台/锁屏时不要倒计时，更不能把全屏广告拉到后台去
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -325,18 +355,18 @@ private fun VideoRewardAdPage(
             countdown = 0
             return@LaunchedEffect
         }
-        if (!autoPlayAllowed || autoPlayed || playing || skipped || progress.adReachedLimit) {
+        if (!autoPlayAllowed || !policy.autoPlay || autoPlayed || playing || skipped || reachedLimit) {
             return@LaunchedEffect
         }
 
         // 等库存；等待期间滑走/跳过/切后台都能取消
-        val readyNow = withTimeoutOrNull(AUTO_PLAY_READY_TIMEOUT_MS) {
+        val readyNow = withTimeoutOrNull(readyTimeoutMs.toLong()) {
             while (!TakuAds.rewardReady && !TakuAds.rewardFailed && !skipped) delay(50)
             TakuAds.rewardReady
         } ?: false
         if (!readyNow || !isSettled || !resumed || skipped) return@LaunchedEffect
 
-        for (remaining in AUTO_PLAY_COUNTDOWN_SECONDS downTo 1) {
+        for (remaining in countdownSeconds downTo 1) {
             if (!isSettled || !resumed || skipped) return@LaunchedEffect
             countdown = remaining
             delay(1_000)
@@ -347,6 +377,7 @@ private fun VideoRewardAdPage(
         }
 
         autoPlayed = true
+        onAutoPlayed()
         playing = true
         // 播放放到组合作用域里：广告 Activity 盖上来会让当前页 ON_PAUSE，
         // 不能因此把等待播放结果的协程取消掉，否则会出现“看完不发分”。
@@ -359,10 +390,9 @@ private fun VideoRewardAdPage(
         }
     }
 
-    val reachedLimit = progress.adReachedLimit
     val ready = TakuAds.rewardReady
     val failed = TakuAds.rewardFailed
-    val skipSuppressed = skipped || !autoPlayAllowed
+    val skipSuppressed = skipped || !pageAllowed
     val currentOutcome = outcome
     val completed = currentOutcome is TakuAds.RewardOutcome.Completed
     val closedEarly = currentOutcome is TakuAds.RewardOutcome.ClosedEarly
@@ -407,7 +437,7 @@ private fun VideoRewardAdPage(
             )
             Spacer(Modifier.height(10.dp))
             Text(
-                text = "+${TaskCenterRules.AD_REWARD} 积分",
+                text = "+${policy.points} 积分",
                 color = Color(0xFFFFD75E),
                 fontSize = 32.sp,
                 fontWeight = FontWeight.Bold
@@ -416,11 +446,11 @@ private fun VideoRewardAdPage(
             Text(
                 text = when {
                     reachedLimit ->
-                        "每天最多 ${TaskCenterRules.AD_DAILY_LIMIT} 条广告任务，明天再来吧"
+                        "每天最多 $adDailyLimit 条广告任务，明天再来吧"
                     playing ->
                         "请完整观看广告，中途关闭无法获得积分"
                     countdown > 0 ->
-                        "上滑或点「跳过」可取消本次广告"
+                        if (allowSkip) "上滑或点「跳过」可取消本次广告" else "上滑可取消本次广告"
                     completed ->
                         "广告已看完，上滑继续看视频"
                     closedEarly ->
@@ -433,7 +463,7 @@ private fun VideoRewardAdPage(
                         "已跳过本次广告，上滑继续看视频"
                     else ->
                         "完整观看一条广告即可获得积分\n" +
-                            "今日还可观看 ${progress.remainingAdCount}/${TaskCenterRules.AD_DAILY_LIMIT} 条"
+                            "今日还可观看 $remainingAdCount/$adDailyLimit 条"
                 },
                 color = Color.White.copy(alpha = 0.72f),
                 fontSize = 13.sp,
@@ -452,18 +482,20 @@ private fun VideoRewardAdPage(
                         textAlign = TextAlign.Center
                     )
                     Spacer(Modifier.height(4.dp))
-                    TextButton(
-                        onClick = {
-                            skipped = true
-                            countdown = 0
-                            onSkip()
+                    if (allowSkip) {
+                        TextButton(
+                            onClick = {
+                                skipped = true
+                                countdown = 0
+                                onSkip()
+                            }
+                        ) {
+                            Text(
+                                text = "跳过",
+                                color = Color.White.copy(alpha = 0.75f),
+                                fontSize = 14.sp
+                            )
                         }
-                    ) {
-                        Text(
-                            text = "跳过",
-                            color = Color.White.copy(alpha = 0.75f),
-                            fontSize = 14.sp
-                        )
                     }
                 } else {
                     Button(
@@ -495,9 +527,9 @@ private fun VideoRewardAdPage(
                             text = when {
                                 playing -> "广告播放中…"
                                 ready -> when {
-                                    completed -> "再看一条 +${TaskCenterRules.AD_REWARD} 积分"
-                                    closedEarly -> "重新观看 +${TaskCenterRules.AD_REWARD} 积分"
-                                    else -> "观看广告 +${TaskCenterRules.AD_REWARD} 积分"
+                                    completed -> "再看一条 +${policy.points} 积分"
+                                    closedEarly -> "重新观看 +${policy.points} 积分"
+                                    else -> "观看广告 +${policy.points} 积分"
                                 }
                                 failed -> "重新加载广告"
                                 else -> "广告加载中…"
@@ -514,7 +546,8 @@ private fun VideoRewardAdPage(
                 text = when {
                     reachedLimit -> "上滑继续看视频"
                     playing -> "请完整观看广告，中途关闭无法获得积分"
-                    countdown > 0 -> "上滑或点「跳过」可取消自动播放"
+                    countdown > 0 ->
+                        if (allowSkip) "上滑或点「跳过」可取消自动播放" else "上滑可取消自动播放"
                     completed -> "广告已看完，积分结果见提示"
                     failedOutcome -> "暂时没有可用广告，稍后再试或上滑继续"
                     failed -> "暂时没有可用广告，点击按钮重试或上滑继续"

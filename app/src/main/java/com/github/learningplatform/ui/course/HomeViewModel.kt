@@ -5,7 +5,6 @@ import androidx.lifecycle.viewModelScope
 import com.github.learningplatform.data.remote.dto.BannerDto
 import com.github.learningplatform.data.remote.dto.CategoryNodeDto
 import com.github.learningplatform.data.remote.dto.CourseDto
-import com.github.learningplatform.data.repository.AppRepository
 import com.github.learningplatform.data.repository.BannerRepository
 import com.github.learningplatform.data.repository.CategoryRepository
 import com.github.learningplatform.data.repository.CourseRepository
@@ -17,20 +16,11 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 const val CATEGORY_TYPE_COURSE = 2
 const val CATEGORY_TYPE_ARTICLE = 1
-
-/**
- * 广告位请求延后时长。
- *
- * 200ms 足够让首帧渲染完（实测首帧约在 300ms 内出），
- * 又不至于让广告位出现得太晚。调整这个值时同时看冷启动耗时和广告位可见时间。
- */
-private const val AD_SLOTS_DEFER_MS = 200L
 
 data class HomeUiState(
 
@@ -49,7 +39,6 @@ data class HomeUiState(
     val banners: List<BannerDto> = emptyList(),
     /** 轮播图是否已请求过（区分「还没加载」和「后端确实没有配置」） */
     val bannersLoaded: Boolean = false,
-    val adSlots: List<Pair<String, String>> = emptyList(),
     /** 已购/已加入的课程 ID：这些课在卡片上不再显示价格与「免费」 */
     val myCourseIds: Set<Long> = emptySet(),
     val pageNum: Int = 1,
@@ -97,7 +86,6 @@ class HomeViewModel @Inject constructor(
     private val categoryRepository: CategoryRepository,
     private val courseRepository: CourseRepository,
     private val studyRepository: com.github.learningplatform.data.repository.StudyRepository,
-    private val appRepository: AppRepository,
     private val bannerRepository: BannerRepository
 ) : ViewModel() {
 
@@ -109,15 +97,6 @@ class HomeViewModel @Inject constructor(
         loadBanners()
         loadCourses(reset = true)
         loadMyCourses()
-        // 广告位延后到首帧之后再取。
-        //
-        // 它不影响首屏可见内容：项目当前没接广告 SDK（首页的 AdSlot 是空挂载点），
-        // 而它跟着启动走会多占一次主线程调度 + 一次网络请求，直接压后首帧时间。
-        // delay(0) 会把这次加载排到当前帧之后，属于「不阻塞首帧」的最小改法。
-        viewModelScope.launch {
-            delay(AD_SLOTS_DEFER_MS)
-            loadAdSlots()
-        }
     }
 
     /**
@@ -224,20 +203,6 @@ class HomeViewModel @Inject constructor(
                 throw e
             } catch (e: Throwable) {
                 // 静默降级；bannersLoaded 保持原值，避免把「请求失败」当成「后台没配轮播」
-            }
-        }
-    }
-
-    private fun loadAdSlots() {        viewModelScope.launch {
-            try {
-                val slots = appRepository.getAdSlots("startup")
-                _uiState.value = _uiState.value.copy(
-                    adSlots = slots.map { it.slotCode to it.slotName }
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                // 广告位失败不影响首页
             }
         }
     }

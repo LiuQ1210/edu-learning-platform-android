@@ -6,6 +6,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import com.github.learningplatform.data.repository.AdConfigRepository
 import com.github.learningplatform.data.local.ThemeMode
 import com.github.learningplatform.data.local.UserPreferences
 import com.github.learningplatform.ui.common.PrivacyConsentGate
@@ -13,6 +15,7 @@ import com.github.learningplatform.ui.nav.AppNavHost
 import com.github.learningplatform.ui.theme.LearnPlatformTheme
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import javax.inject.Inject
 
@@ -20,6 +23,8 @@ import javax.inject.Inject
 class MainActivity : ComponentActivity() {
 
     @Inject lateinit var userPreferences: UserPreferences
+
+    @Inject lateinit var adConfigRepository: AdConfigRepository
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -29,6 +34,10 @@ class MainActivity : ComponentActivity() {
         installSplashScreen()
 
         enableEdgeToEdge()
+
+        // 先同步读广告配置缓存，让开屏/激励位在 SDK 初始化前就拿到 placementId；
+        // 后端最新配置在隐私同意后异步刷新，不阻塞首帧。
+        adConfigRepository.cached()
 
         // 首帧之前同步读一次主题：DataStore 首次读取有异步延迟，
         // 若用 LIGHT 当 initialValue，深色用户启动时 Compose 会先用浅色画一帧启动页再闪切深色。
@@ -41,7 +50,11 @@ class MainActivity : ComponentActivity() {
             val themeMode = userPreferences.themeMode
                 .collectAsStateWithLifecycle(initialValue = initialTheme).value
             LearnPlatformTheme(darkTheme = themeMode == ThemeMode.DARK) {
-                PrivacyConsentGate {
+                PrivacyConsentGate(
+                    onAgreed = {
+                        lifecycleScope.launch { adConfigRepository.refresh() }
+                    }
+                ) {
                     AppNavHost()
                 }
             }

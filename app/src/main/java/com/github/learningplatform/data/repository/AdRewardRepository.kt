@@ -41,7 +41,11 @@ class AdRewardRepository @Inject constructor(
                 ?: TaskCenterRules.AD_DAILY_LIMIT
         )
         // 本地展示缓存沿用服务端口径：条数取 todayAdCount，积分由 ViewModel 展示为准
-        taskCenterStore.applyAdResult(adId = normalizedId, awardedPoints = result.awardedPoints)
+        taskCenterStore.applyAdResult(
+            adId = normalizedId,
+            awardedPoints = result.awardedPoints,
+            dailyLimit = result.todayAdLimit
+        )
         return result
     }
 

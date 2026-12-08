@@ -81,19 +81,36 @@ object SplashAdGate {
         }
         started = true
         scope.launch {
+            if (TakuAds.config.splash == null) {
+                TakuAds.log("开屏闸门：后端配置已停用/未配置，直接放行")
+                passed = true
+                return@launch
+            }
             if (!awaitSdkReady()) {
                 TakuAds.log("开屏闸门：SDK 未就绪，直接放行")
                 passed = true
                 return@launch
             }
 
+            // SDK 初始化期间配置可能已经刷新，重新取一次最新开屏配置
+            val splash = TakuAds.config.splash
+            if (splash == null) {
+                TakuAds.log("开屏闸门：配置已停用开屏，直接放行")
+                passed = true
+                return@launch
+            }
+            val policy = splash.policy
+            val waitTimeout = (policy.waitTimeoutMs.takeIf { it > 0 } ?: AD_WAIT_TIMEOUT_MS.toInt()).toLong()
+            val minShow = (policy.minShowMs.takeIf { it > 0 } ?: SPLASH_MIN_MS.toInt()).toLong()
+            val safetyTimeout = (policy.safetyTimeoutMs.takeIf { it > 0 } ?: AD_SHOW_SAFETY_MS.toInt()).toLong()
+
             val beganAt = SystemClock.uptimeMillis()
-            val loaded = withTimeoutOrNull(AD_WAIT_TIMEOUT_MS) {
+            val loaded = withTimeoutOrNull(waitTimeout) {
                 TakuAds.loadSplash(context).await()
             } ?: false
             TakuAds.log("开屏闸门：loaded=$loaded 耗时=${SystemClock.uptimeMillis() - beganAt}ms")
 
-            val remain = SPLASH_MIN_MS - (SystemClock.uptimeMillis() - beganAt)
+            val remain = minShow - (SystemClock.uptimeMillis() - beganAt)
             if (remain > 0) delay(remain)
 
             if (!loaded) {
@@ -102,7 +119,7 @@ object SplashAdGate {
                 passed = true
                 return@launch
             }
-            present(activity)
+            present(activity, safetyTimeout.toLong())
         }
     }
 
@@ -120,7 +137,7 @@ object SplashAdGate {
         return true
     }
 
-    private fun present(activity: Activity) {
+    private fun present(activity: Activity, safetyTimeoutMs: Long) {
         hostActivity = activity
         val (root, adHost) = buildContainer(activity)
         activity.addContentView(
@@ -148,7 +165,7 @@ object SplashAdGate {
         }
 
         scope.launch {
-            delay(AD_SHOW_SAFETY_MS)
+            delay(safetyTimeoutMs)
             if (!finished) {
                 TakuAds.log("开屏未回调关闭，强制收起")
                 TakuAds.releaseSplash()

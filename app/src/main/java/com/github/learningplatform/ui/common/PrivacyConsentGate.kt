@@ -23,13 +23,19 @@ import com.github.learningplatform.data.local.PrivacyConsent
  * 同时构成违规收集个人信息。
  */
 @Composable
-fun PrivacyConsentGate(content: @Composable () -> Unit) {
+fun PrivacyConsentGate(
+    onAgreed: () -> Unit = {},
+    content: @Composable () -> Unit
+) {
     val context = LocalContext.current
     var agreed by remember { mutableStateOf(PrivacyConsent.isAgreed(context)) }
     var dialogVisible by remember { mutableStateOf(!agreed) }
 
     LaunchedEffect(agreed) {
-        if (agreed) TakuAds.init(context)
+        if (agreed) {
+            TakuAds.init(context)
+            onAgreed()
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {

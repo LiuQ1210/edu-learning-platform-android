@@ -40,7 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.github.learningplatform.BuildConfig
+import com.github.learningplatform.data.ad.TakuAds
 import com.github.learningplatform.data.remote.dto.ArticleDto
 import com.github.learningplatform.ui.ad.TakuNativeAdCard
 import com.github.learningplatform.ui.common.Avatar
@@ -107,6 +107,8 @@ fun CommunityScreen(
                     onRefresh = viewModel::refresh,
                     modifier = Modifier.fillMaxSize()
                 ) {
+                val nativeSlot = TakuAds.config.communityNative
+                val nativePosition = nativeSlot?.policy?.position?.coerceAtLeast(1) ?: 3
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
@@ -114,7 +116,7 @@ fun CommunityScreen(
                     contentPadding = PaddingValues(top = 8.dp, bottom = 88.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(uiState.articles.take(3), key = { it.articleId }) { article ->
+                    items(uiState.articles.take(nativePosition), key = { it.articleId }) { article ->
                         ArticleCard(
                             article = article,
                             showCategory = uiState.selectedCategoryId == null,
@@ -122,15 +124,18 @@ fun CommunityScreen(
                         )
                     }
 
-                    // 社区信息流原生广告位：有素材就显示卡片，无填充整块隐藏
-                    item {
-                        TakuNativeAdCard(
-                            placementId = BuildConfig.TAKU_COMMUNITY_NATIVE_PLACEMENT_ID,
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
+                    // 社区信息流原生广告位：是否展示、placement、卡片高度都来自后端配置
+                    if (nativeSlot != null) {
+                        item {
+                            TakuNativeAdCard(
+                                placementId = nativeSlot.takuPlacementId,
+                                heightDp = nativeSlot.policy.heightDp,
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                        }
                     }
 
-                    items(uiState.articles.drop(3), key = { it.articleId }) { article ->
+                    items(uiState.articles.drop(nativePosition), key = { it.articleId }) { article ->
                         ArticleCard(
                             article = article,
                             showCategory = uiState.selectedCategoryId == null,

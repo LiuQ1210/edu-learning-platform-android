@@ -28,26 +28,28 @@ import com.anythink.nativead.api.ATNativePrepareInfo
 import com.anythink.nativead.api.NativeAd
 import com.github.learningplatform.data.ad.TakuAds
 
-private const val CARD_IMAGE_HEIGHT_DP = 140
-
 /**
  * 信息流里的原生广告卡片（首页轮播下方、社区列表内）。
  *
  * 每个页面自己请求、自己销毁，不与短视频流共用那条一次性库存；
- * 无填充或加载中时整块不占位。
+ * 无填充或加载中时整块不占位。placementId / heightDp 由后端广告配置下发。
  */
 @Composable
-fun TakuNativeAdCard(placementId: String, modifier: Modifier = Modifier) {
+fun TakuNativeAdCard(
+    placementId: String,
+    heightDp: Int = 96,
+    modifier: Modifier = Modifier
+) {
     val context = LocalContext.current
-    var ad by remember(placementId) { mutableStateOf<NativeAd?>(null) }
+    var ad by remember(placementId, heightDp) { mutableStateOf<NativeAd?>(null) }
 
-    DisposableEffect(placementId) {
+    DisposableEffect(placementId, heightDp) {
         val dm = context.resources.displayMetrics
         val request = TakuAds.requestNative(
             context = context,
             placementId = placementId,
             widthPx = dm.widthPixels,
-            heightPx = (CARD_IMAGE_HEIGHT_DP * dm.density).toInt(),
+            heightPx = (heightDp * dm.density).toInt(),
         ) { loaded -> ad = loaded }
 
         onDispose {
@@ -59,14 +61,14 @@ fun TakuNativeAdCard(placementId: String, modifier: Modifier = Modifier) {
 
     val current = ad
     if (current != null) {
-        NativeAdCardView(current, placementId, modifier)
+        NativeAdCardView(current, placementId, heightDp, modifier)
     }
 }
 
 @Composable
-private fun NativeAdCardView(ad: NativeAd, placementId: String, modifier: Modifier) {
+private fun NativeAdCardView(ad: NativeAd, placementId: String, heightDp: Int, modifier: Modifier) {
     val context = LocalContext.current
-    val adView = remember(ad) { createCardView(context, ad, placementId) }
+    val adView = remember(ad, heightDp) { createCardView(context, ad, placementId, heightDp) }
 
     DisposableEffect(ad) {
         onDispose { (adView as? ATNativeAdView)?.destory() }
@@ -75,7 +77,12 @@ private fun NativeAdCardView(ad: NativeAd, placementId: String, modifier: Modifi
     AndroidView(factory = { adView }, modifier = modifier.fillMaxWidth())
 }
 
-private fun createCardView(context: Context, ad: NativeAd, placementId: String): View {
+private fun createCardView(
+    context: Context,
+    ad: NativeAd,
+    placementId: String,
+    heightDp: Int
+): View {
     val density = context.resources.displayMetrics.density
     fun dp(value: Int) = (value * density).toInt()
 
@@ -121,7 +128,7 @@ private fun createCardView(context: Context, ad: NativeAd, placementId: String):
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
         setTextColor(0xFFFFFFFF.toInt())
         gravity = Gravity.CENTER
-        setPadding(dp(18), dp(7), dp(18), dp(7))
+        setPadding(dp(16), dp(6), dp(16), dp(6))
         background = GradientDrawable().apply {
             cornerRadius = dp(18).toFloat()
             setColor(0xFF3677EF.toInt())
@@ -136,7 +143,7 @@ private fun createCardView(context: Context, ad: NativeAd, placementId: String):
 
     val root = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(12), dp(10), dp(12), dp(12))
+        setPadding(dp(12), dp(8), dp(12), dp(10))
         background = GradientDrawable().apply {
             cornerRadius = dp(14).toFloat()
             setColor(0xFFFFFFFF.toInt())
@@ -145,23 +152,23 @@ private fun createCardView(context: Context, ad: NativeAd, placementId: String):
         addView(badge, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         addView(
             mainImage,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(CARD_IMAGE_HEIGHT_DP))
-                .apply { topMargin = dp(8) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(heightDp))
+                .apply { topMargin = dp(6) },
         )
         addView(
             title,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(10) },
+                .apply { topMargin = dp(8) },
         )
         addView(
             desc,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(4) },
+                .apply { topMargin = dp(2) },
         )
         addView(
             ctaRow,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(10) },
+                .apply { topMargin = dp(8) },
         )
     }
 

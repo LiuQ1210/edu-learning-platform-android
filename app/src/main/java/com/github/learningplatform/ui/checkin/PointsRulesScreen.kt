@@ -33,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.github.learningplatform.data.ad.TakuAds
 import com.github.learningplatform.domain.model.TaskCenterRules
 import com.github.learningplatform.ui.common.BackTopBar
 import com.github.learningplatform.ui.nav.NavIcons
@@ -58,6 +59,7 @@ import com.github.learningplatform.ui.theme.pageGradientBrush
 fun PointsRulesScreen(
     onBack: () -> Unit
 ) {
+    val adPolicy = TakuAds.config.rewardPolicy
     Scaffold(
         containerColor = Color.Transparent,
         modifier = Modifier.background(pageGradientBrush(strong = true)),
@@ -121,9 +123,9 @@ fun PointsRulesScreen(
                     title = "观看广告",
                     subtitle = "完整观看才算有效"
                 ) {
-                    RuleLine("完整看完一条广告，可获得 ${TaskCenterRules.AD_REWARD} 积分。", AccentYellow)
+                    RuleLine("完整看完一条广告，可获得 ${adPolicy.points} 积分。", AccentYellow)
                     RuleLine("同一广告内容每天只计 1 次，次日可再次观看并重新计分。", AccentYellow)
-                    RuleLine("每天最多计 ${TaskCenterRules.AD_DAILY_LIMIT} 条广告（最多 ${TaskCenterRules.AD_DAILY_LIMIT * TaskCenterRules.AD_REWARD} 分）。", AccentYellow)
+                    RuleLine("每天最多计 ${adPolicy.dailyLimit} 条广告（最多 ${adPolicy.dailyLimit * adPolicy.points} 分）。", AccentYellow)
                     RuleLine("广告积分不占用课程 / 帖子的 ${TaskCenterRules.CONTENT_DAILY_CAP} 分额度。", AccentYellow)
                     RuleLine("中途关闭、未播放完的广告不计分。", AccentYellow)
                 }
@@ -138,7 +140,7 @@ fun PointsRulesScreen(
                 ) {
                     RuleLine("课程小节 + 帖子两类内容当日合计不超过 ${TaskCenterRules.CONTENT_DAILY_CAP} 分。", Primary)
                     RuleLine("达到 ${TaskCenterRules.CONTENT_DAILY_CAP} 分后，当天继续观看课程或帖子不再增加积分，次日可继续获得。", Primary)
-                    RuleLine("观看广告每天最多 ${TaskCenterRules.AD_DAILY_LIMIT} 条（${TaskCenterRules.AD_DAILY_LIMIT * TaskCenterRules.AD_REWARD} 分），不占用内容类额度。", Primary)
+                    RuleLine("观看广告每天最多 ${adPolicy.dailyLimit} 条（${adPolicy.dailyLimit * adPolicy.points} 分），不占用内容类额度。", Primary)
                     RuleLine("签到积分按 7 天周期单独计算，不占用内容类额度。", Primary)
                     RuleLine("每日 0 点重置任务进度与当日积分统计；已获得的积分余额不受影响。", Primary)
                 }
@@ -172,6 +174,7 @@ fun PointsRulesScreen(
 
 @Composable
 private fun RulesIntroCard() {
+    val adPolicy = TakuAds.config.rewardPolicy
     Card(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = Primary.copy(alpha = 0.08f)),
@@ -200,7 +203,7 @@ private fun RulesIntroCard() {
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                "课程 + 帖子每日最多 ${TaskCenterRules.CONTENT_DAILY_CAP} 分，广告每天最多 ${TaskCenterRules.AD_DAILY_LIMIT} 条，签到单独计算。",
+                "课程 + 帖子每日最多 ${TaskCenterRules.CONTENT_DAILY_CAP} 分，广告每天最多 ${adPolicy.dailyLimit} 条，签到单独计算。",
                 fontSize = 12.sp,
                 color = TextSecondary,
                 lineHeight = 18.sp
@@ -210,7 +213,7 @@ private fun RulesIntroCard() {
                 IntroStat("签到", "+1~7", Success)
                 IntroStat("课程视频", "+${TaskCenterRules.VIDEO_REWARD}", Primary)
                 IntroStat("帖子", "+${TaskCenterRules.ARTICLE_REWARD}", Color(0xFFE07A4F))
-                IntroStat("广告", "+${TaskCenterRules.AD_REWARD}", AccentYellow)
+                IntroStat("广告", "+${adPolicy.points}", AccentYellow)
             }
         }
     }

@@ -45,9 +45,7 @@ android {
 
         buildConfigField("String", "TAKU_APP_ID", "\"${localProperties.getProperty("taku.appId").orEmpty()}\"")
         buildConfigField("String", "TAKU_APP_KEY", "\"${localProperties.getProperty("taku.appKey").orEmpty()}\"")
-        buildConfigField("String", "TAKU_PLACEMENT_ID", "\"${localProperties.getProperty("taku.placementId").orEmpty()}\"")
         buildConfigField("String", "TAKU_SPLASH_PLACEMENT_ID", "\"${localProperties.getProperty("taku.splashPlacementId").orEmpty()}\"")
-        buildConfigField("String", "TAKU_NATIVE_PLACEMENT_ID", "\"${localProperties.getProperty("taku.nativePlacementId").orEmpty()}\"")
         buildConfigField("String", "TAKU_HOME_NATIVE_PLACEMENT_ID", "\"${localProperties.getProperty("taku.homeNativePlacementId").orEmpty()}\"")
         buildConfigField("String", "TAKU_COMMUNITY_NATIVE_PLACEMENT_ID", "\"${localProperties.getProperty("taku.communityNativePlacementId").orEmpty()}\"")
         buildConfigField("String", "TAKU_REWARD_PLACEMENT_ID", "\"${localProperties.getProperty("taku.rewardPlacementId").orEmpty()}\"")
@@ -89,6 +87,14 @@ android {
     }
 
     buildTypes {
+        debug {
+            // 本机 Debug 与 Release 共用同一个签名密钥。
+            // 否则 Android Studio Run 装 Debug 包时，会与手机上已安装的 Release 包
+            // 因签名不同而要求卸载。keystore 不存在时退回默认 debug 签名。
+            if (rootProject.file("keystore/release.jks").exists()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
         release {
             signingConfig = signingConfigs.getByName("release")
 

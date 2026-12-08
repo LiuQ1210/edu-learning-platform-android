@@ -125,15 +125,21 @@ class CheckinViewModel @Inject constructor(
      * 上报成功后再把结果同步到本地任务进度缓存（去重 / 上限仅用于本地展示兜底）。
      * 网络失败时不写本地，避免虚假计分。
      */
-    fun watchAd(adContentId: String) {
+    fun watchAd(adContentId: String, seconds: Int) {
         viewModelScope.launch {
             try {
                 val res = checkinRepository.reportAdReward(
                     adId = adContentId,
-                    seconds = TaskCenterRules.AD_WATCH_SECONDS
+                    seconds = seconds
                 )
                 // 后端已入账或已记录今日广告，按服务端结果同步本地进度缓存用于任务列表展示
-                runCatching { taskCenterStore.applyAdResult(adContentId, res.awardedPoints) }
+                runCatching {
+                    taskCenterStore.applyAdResult(
+                        adContentId,
+                        res.awardedPoints,
+                        res.todayAdLimit
+                    )
+                }
                 val message = when {
                     res.awardedPoints > 0 -> "广告观看完成，+${res.awardedPoints} 积分"
                     res.todayAdCount >= res.todayAdLimit ->

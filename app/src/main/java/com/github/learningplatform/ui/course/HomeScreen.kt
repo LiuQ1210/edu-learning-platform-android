@@ -58,7 +58,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.learningplatform.data.remote.dto.BannerDto
 import com.github.learningplatform.data.remote.dto.CourseDto
-import com.github.learningplatform.BuildConfig
+import com.github.learningplatform.data.ad.TakuAds
 import com.github.learningplatform.ui.ad.TakuNativeAdCard
 import com.github.learningplatform.ui.axing.AxingFloatingEntry
 import com.github.learningplatform.ui.common.CategoryTabs
@@ -273,6 +273,7 @@ private fun CourseFeed(
     onOpenCourse: (Long) -> Unit,
     onLoadMore: () -> Unit
 ) {
+    val homeNative = TakuAds.config.homeNative
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -299,12 +300,15 @@ private fun CourseFeed(
             }
         }
 
-        // 首页信息流原生广告位：有素材就显示卡片，无填充整块隐藏
-        item {
-            TakuNativeAdCard(
-                placementId = BuildConfig.TAKU_HOME_NATIVE_PLACEMENT_ID,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-            )
+        // 首页信息流原生广告位：是否展示、placement、卡片高度都来自后端配置
+        if (homeNative != null) {
+            item {
+                TakuNativeAdCard(
+                    placementId = homeNative.takuPlacementId,
+                    heightDp = homeNative.policy.heightDp,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                )
+            }
         }
 
         // 排序筛选标签

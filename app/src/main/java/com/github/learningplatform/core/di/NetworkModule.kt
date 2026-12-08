@@ -3,6 +3,7 @@ package com.github.learningplatform.core.di
 import com.github.learningplatform.core.network.RetrofitClient
 import com.github.learningplatform.data.remote.AgentApi
 import com.github.learningplatform.data.remote.AgreementApi
+import com.github.learningplatform.data.remote.AdApi
 import com.github.learningplatform.data.remote.ArticleApi
 import com.github.learningplatform.data.remote.AuthApi
 import com.github.learningplatform.data.remote.BannerApi
@@ -83,6 +84,10 @@ object NetworkModule {
     /** 通知 */
     @Provides @Singleton
     fun provideNotificationApi(client: RetrofitClient): NotificationApi = client.create()
+
+    /** 广告配置（匿名接口，开屏/未登录也可用） */
+    @Provides @Singleton
+    fun provideAdApi(client: RetrofitClient): AdApi = client.create()
 
     /** 积分 */
     @Provides @Singleton
