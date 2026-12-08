@@ -180,6 +180,7 @@ fun CourseDetailScreen(
                 CourseBottomBar(
                     joined = d.isJoined,
                     isFree = free,
+                    locked = uiState.isLocked(d),
                     playable = d.chapters.any { it.lessons.isNotEmpty() } || d.lessons.isNotEmpty(),
                     busy = uiState.purchasing || uiState.joining,
                     cartBusy = uiState.cartAdding,
@@ -210,10 +211,9 @@ fun CourseDetailScreen(
             uiState.detail == null -> EmptyState(message = "课程不存在", modifier = m)
             else -> {
                 val detail = uiState.detail!!
-                // 前两个视频可免费试看（按章节顺序，整门课一起数），其余需要购买
-                val previewLessonIds = remember(detail.chapters) {
-                    detail.chapters.flatMap { it.lessons }.take(2).map { it.lessonId }.toSet()
-                }
+                // 新后端按整门课下发锁定态：videoLocked=true 时全部 videoUrl 已置空，
+                // 前端不再自己取前两节做“试看”，否则点进去只会拿到空地址。
+                val lockedAll = uiState.isLocked(detail)
                 // 【任务④：下拉强制回源】内容外层包 Material3 下拉刷新手势：
                 // 下拉触发 viewModel.refresh()（forceRefresh=true，跳过缓存直接回源并覆盖缓存）。
                 // 外层 Box 只为承载可拖拽的阿星浮标，列表本身仍由 PullToRefreshBox 包裹。
@@ -276,6 +276,7 @@ fun CourseDetailScreen(
                     item {
                         CourseHeader(
                             detail = uiState.detail!!,
+                            locked = lockedAll,
                             isLiked = uiState.isLiked,
                             isFavorited = uiState.isFavorited,
                             onToggleLike = viewModel::toggleLike,
@@ -323,9 +324,7 @@ fun CourseDetailScreen(
                         0 -> catalogSection(
                             chapters = detail.chapters,
                             highlightLessonId = highlightLessonId,
-                            previewLessonIds = previewLessonIds,
-                            freeCourse = coursePriceOf(detail) == null,
-                            joined = detail.isJoined,
+                            lockedAll = lockedAll,
                             onOpenPlayer = { lesson -> onOpenPlayer(courseId, lesson.lessonId) },
                             onLockedLesson = { purchasePrompt = true }
                         )
@@ -360,7 +359,11 @@ fun CourseDetailScreen(
                 onBuy = {
                     // 关掉弹窗，结果用 snackbar 反馈（成功 / 后端错误）
                     purchasePrompt = false
-                    viewModel.purchase()
+                    if (coursePriceOf(detail) == null) {
+                        viewModel.purchase()
+                    } else {
+                        viewModel.addToCart(onOpenCart)
+                    }
                 }
             )
         }
@@ -397,6 +400,7 @@ fun CourseDetailScreen(
 @Composable
 private fun CourseHeader(
     detail: com.github.learningplatform.data.remote.dto.CourseDetailDto,
+    locked: Boolean,
     isLiked: Boolean,
     isFavorited: Boolean,
     onToggleLike: () -> Unit = {},
@@ -463,6 +467,14 @@ private fun CourseHeader(
                     color = Primary,
                     fontWeight = FontWeight.SemiBold
                 )
+            } else if (!locked) {
+                // 作者/管理员预览：后端 videoLocked=false，不再显示购买价
+                Text(
+                    text = "可学习",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Primary,
+                    fontWeight = FontWeight.SemiBold
+                )
             } else {
                 Text(
                     text = "¥${formatCoursePrice(price)}",
@@ -507,10 +519,8 @@ private fun CourseTabs(selected: Int, onSelect: (Int) -> Unit) {
 private fun androidx.compose.foundation.lazy.LazyListScope.catalogSection(
     chapters: List<CourseChapterDto>,
     highlightLessonId: Long? = null,
-    previewLessonIds: Set<Long> = emptySet(),
-    freeCourse: Boolean = false,
-    /** 已购/已加入：整门可看，不再出现「试看」与锁 */
-    joined: Boolean = false,
+    /** 后端 videoLocked=true：整门课锁定，所有课时都不可播 */
+    lockedAll: Boolean = false,
     onOpenPlayer: (CourseLessonDto) -> Unit,
     onLockedLesson: () -> Unit
 ) {
@@ -522,9 +532,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.catalogSection(
                 ChapterBlock(
                     chapter = chapter,
                     highlightLessonId = highlightLessonId,
-                    previewLessonIds = previewLessonIds,
-                    freeCourse = freeCourse,
-                    joined = joined,
+                    lockedAll = lockedAll,
                     onOpenPlayer = onOpenPlayer,
                     onLockedLesson = onLockedLesson
                 )
@@ -537,9 +545,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.catalogSection(
 private fun ChapterBlock(
     chapter: CourseChapterDto,
     highlightLessonId: Long? = null,
-    previewLessonIds: Set<Long> = emptySet(),
-    freeCourse: Boolean = false,
-    joined: Boolean = false,
+    lockedAll: Boolean = false,
     onOpenPlayer: (CourseLessonDto) -> Unit,
     onLockedLesson: () -> Unit
 ) {
@@ -572,13 +578,9 @@ private fun ChapterBlock(
 
         if (expanded) {
             chapter.lessons.forEach { lesson ->
-                // 免费课整门可看，不打「试看」；已购/已加入同理整门解锁
-                val unlocked = freeCourse || joined
-                val previewable = lesson.isFree == 1 || previewLessonIds.contains(lesson.lessonId)
                 LessonRow(
                     lesson = lesson,
-                    preview = !unlocked && previewable,
-                    locked = !unlocked && !previewable,
+                    locked = lockedAll,
                     highlighted = lesson.lessonId == highlightLessonId,
                     onOpenPlayer = onOpenPlayer,
                     onLockedLesson = onLockedLesson
@@ -592,7 +594,6 @@ private fun ChapterBlock(
 @Composable
 private fun LessonRow(
     lesson: CourseLessonDto,
-    preview: Boolean,
     locked: Boolean,
     highlighted: Boolean = false,
     onOpenPlayer: (CourseLessonDto) -> Unit,
@@ -628,11 +629,7 @@ private fun LessonRow(
                 if (lesson.isFinished == 1) {
                     Icon(NavIcons.Check, contentDescription = "已看完", tint = Primary, modifier = Modifier.size(16.dp))
                 }
-                // 试看角标贴在标题行右上角；收费课时的同一位置换成锁图标
-                if (preview) {
-                    Spacer(Modifier.width(6.dp))
-                    PreviewTag()
-                } else if (locked) {
+                if (locked) {
                     Spacer(Modifier.width(6.dp))
                     Icon(NavIcons.Lock, contentDescription = null, tint = TextHint, modifier = Modifier.size(14.dp))
                 }
@@ -645,21 +642,6 @@ private fun LessonRow(
             )
         }
     }
-}
-
-/** 粉色「试看」角标（参考图配色） */
-@Composable
-private fun PreviewTag() {
-    Text(
-        text = "试看",
-        color = Color.White,
-        fontSize = 10.sp,
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier
-            .clip(RoundedCornerShape(4.dp))
-            .background(PreviewPink)
-            .padding(horizontal = 6.dp, vertical = 2.dp)
-    )
 }
 
 /**
@@ -834,7 +816,7 @@ fun CoursePurchaseDialog(
         containerColor = MaterialTheme.colorScheme.surface,
         title = {
             Text(
-                text = if (price == null) "加入免费课程" else "购买课程",
+                text = if (price == null) "加入免费课程" else "加入购物车",
                 fontWeight = FontWeight.SemiBold,
                 color = TextPrimary
             )
@@ -849,7 +831,7 @@ fun CoursePurchaseDialog(
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = if (price == null) "免费课程，加入后即可解锁全部视频。"
-                    else "前 2 个视频可免费试看，购买后解锁全部视频。",
+                    else "购买后解锁全部视频，可加入购物车与其他课程一起结算。",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
@@ -874,7 +856,7 @@ fun CoursePurchaseDialog(
         confirmButton = {
             TextButton(onClick = onBuy) {
                 Text(
-                    text = if (price == null) "免费加入" else "立即购买",
+                    text = if (price == null) "免费加入" else "加入购物车",
                     color = PreviewPink,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -1124,6 +1106,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.commentSection(
 private fun CourseBottomBar(
     joined: Boolean,
     isFree: Boolean,
+    /** 后端 videoLocked：true 时付费课必须购买/加购 */
+    locked: Boolean,
     /** 已加入但课程没有任何课时时，不允许进入播放 */
     playable: Boolean,
     busy: Boolean,
@@ -1143,41 +1127,58 @@ private fun CourseBottomBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (joined) {
-                if (isFree) {
-                    OutlinedButton(
-                        onClick = onQuit,
-                        enabled = !busy,
+            when {
+                joined -> {
+                    if (isFree) {
+                        OutlinedButton(
+                            onClick = onQuit,
+                            enabled = !busy,
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Text("退出学习", color = TextSecondary)
+                        }
+                    }
+                    Button(
+                        onClick = onPlay,
+                        enabled = playable,
+                        modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(50)
                     ) {
-                        Text("退出学习", color = TextSecondary)
+                        Text(if (playable) "继续学习" else "暂无视频")
                     }
                 }
-                Button(
-                    onClick = onPlay,
-                    enabled = playable,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(50)
-                ) {
-                    Text(if (playable) "继续学习" else "暂无视频")
+                isFree -> {
+                    Button(
+                        onClick = onJoin,
+                        enabled = !busy && !cartBusy,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(containerColor = Primary)
+                    ) {
+                        Text(if (busy || cartBusy) "处理中..." else "免费加入学习")
+                    }
                 }
-            } else {
-                Button(
-                    onClick = onJoin,
-                    enabled = !busy && !cartBusy,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isFree) Primary else PreviewPink
-                    )
-                ) {
-                    Text(
-                        when {
-                            busy || cartBusy -> "处理中..."
-                            isFree -> "免费加入学习"
-                            else -> "加入购物车"
-                        }
-                    )
+                !locked -> {
+                    // 作者/管理员：后端 videoLocked=false，即使没走加入关系也可直接学习
+                    Button(
+                        onClick = onPlay,
+                        enabled = playable,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(50)
+                    ) {
+                        Text(if (playable) "开始学习" else "暂无视频")
+                    }
+                }
+                else -> {
+                    Button(
+                        onClick = onJoin,
+                        enabled = !busy && !cartBusy,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(containerColor = PreviewPink)
+                    ) {
+                        Text(if (busy || cartBusy) "处理中..." else "加入购物车")
+                    }
                 }
             }
         }

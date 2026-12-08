@@ -53,3 +53,37 @@ data class CartPaymentResult(
     val alreadyPaid: Boolean,
     val orders: List<CartCheckoutOrder>
 )
+
+/** 订单确认页里的一门课（`cart/confirm` 的 items）。 */
+data class CartConfirmItem(
+    val courseId: Long,
+    val title: String,
+    val coverUrl: String,
+    val price: Double,
+    val authorId: Long = 0,
+    val authorName: String = ""
+)
+
+/** 后端返回的支付方式。 */
+data class CartPaymentMethod(
+    val code: String,
+    val name: String,
+    val enabled: Boolean,
+    val description: String = ""
+)
+
+/** `cart/confirm` 返回：只用于展示，不生成订单。 */
+data class CartConfirm(
+    val orderType: String = "",
+    val currency: String = "CNY",
+    val items: List<CartConfirmItem> = emptyList(),
+    val count: Int = 0,
+    val totalAmount: Double = 0.0,
+    val discountAmount: Double = 0.0,
+    val payAmount: Double = 0.0,
+    val hasPendingOrder: Boolean = false,
+    val pendingOrderCount: Int = 0,
+    val payMode: String = "",
+    val mockPayEnabled: Boolean = false,
+    val paymentMethods: List<CartPaymentMethod> = emptyList()
+)

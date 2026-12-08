@@ -86,6 +86,8 @@ data class CourseOrderDto(
     val payAmount: Double = 0.0,
     /** MOCK / WECHAT / ALIPAY 等，后端目前只有 MOCK */
     val paymentMethod: String = "",
+    /** 多课合并结算批次号；单课旧订单为 null/空 */
+    val payBatchNo: String = "",
     val createdAt: String = "",
     /** PAID / PENDING_PAYMENT / CANCELLED / COMPLETED */
     val status: String = "",
@@ -121,6 +123,14 @@ data class CourseDetailDto(
     /** 课程作者昵称（后端 author_name 子查询） */
     val authorName: String = "",
     val isJoined: Boolean = false,
+    /**
+     * 后端计算出的全课锁定态。
+     *
+     * null = 老后端没返回该字段，UI 回退到「免费/已加入」判断；
+     * true = 付费未购买，后端已把全部章节的 videoUrl 置空；
+     * false = 免费、已购/已加入、作者或管理员，可看全部视频。
+     */
+    val videoLocked: Boolean? = null,
     val chapters: List<CourseChapterDto> = emptyList(),
     /** 不属于任何章节的课时（后端 data.videos），与 chapters 合并展示 */
     val lessons: List<CourseLessonDto> = emptyList()

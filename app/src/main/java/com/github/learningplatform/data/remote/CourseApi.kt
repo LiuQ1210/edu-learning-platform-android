@@ -95,6 +95,12 @@ interface CourseApi {
         @Body body: JsonObject
     ): Response<JsonObject>
 
+    /** 订单详情：`GET /api/v1/mall/course/order/detail?orderId=` */
+    @GET("api/v1/mall/course/order/detail")
+    suspend fun getCourseOrderDetail(
+        @Query("orderId") orderId: Long
+    ): Response<JsonObject>
+
     // ---------------- 课程购物车 ----------------
 
     /** 购物车列表：`GET /api/v1/mall/course/cart/list` */
@@ -116,6 +122,12 @@ interface CourseApi {
     /** 清空购物车：`POST /api/v1/mall/course/cart/clear` */
     @POST("api/v1/mall/course/cart/clear")
     suspend fun clearCourseCart(): Response<JsonObject>
+
+    /** 订单确认页：`POST /api/v1/mall/course/cart/confirm`，body `{courseIds}`；只校验不写库 */
+    @POST("api/v1/mall/course/cart/confirm")
+    suspend fun confirmCourseCart(
+        @Body body: JsonObject
+    ): Response<JsonObject>
 
     /** 批量结算：`POST /api/v1/mall/course/cart/checkout`，body `{courseIds}` */
     @POST("api/v1/mall/course/cart/checkout")

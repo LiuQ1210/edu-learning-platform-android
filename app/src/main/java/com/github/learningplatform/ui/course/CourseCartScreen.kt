@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -32,9 +31,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -45,6 +47,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.learningplatform.domain.model.CourseCartItem
 import com.github.learningplatform.ui.common.BackTopBar
@@ -65,18 +70,31 @@ private val CartPink = Color(0xFFF05B78)
 /**
  * 购物车（后端 /api/v1/mall/course/cart 系列接口）。
  *
- * 一次结算支持多门付费课程：勾选 → checkout 生成一批订单 → mock-pay 整批支付。
- * 失效条目（已拥有/已下架/免费课）只展示原因，不可勾选，避免结算时才被后端打回。
+ * 勾选课程后先进入订单确认页（`cart/confirm` 只算价不写库），
+ * 由确认页再生成批次订单并支付。
  */
 @Composable
 fun CourseCartScreen(
     onBack: () -> Unit,
     onOpenCourse: (Long) -> Unit,
-    onOpenOrders: () -> Unit,
+    onCheckout: (List<Long>) -> Unit,
     viewModel: CourseCartViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+
+    // 从确认页/订单页返回时刷新：支付成功后后端会把已购课程移出购物车
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var resumedOnce by remember { mutableStateOf(false) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                if (resumedOnce) viewModel.load(showLoading = false) else resumedOnce = true
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(uiState.message) {
         val text = uiState.message ?: return@LaunchedEffect
@@ -94,9 +112,15 @@ fun CourseCartScreen(
                     allSelected = uiState.allSelected,
                     selectedCount = uiState.selectedItems.size,
                     total = uiState.selectedTotal,
-                    submitting = uiState.submitting,
                     onToggleAll = viewModel::toggleAll,
-                    onCheckout = viewModel::checkoutAndPay
+                    onCheckout = {
+                        val ids = uiState.selectedItems.map { it.courseId }
+                        if (ids.isEmpty()) {
+                            viewModel.load(showLoading = false)
+                        } else {
+                            onCheckout(ids)
+                        }
+                    }
                 )
             }
         }
@@ -144,34 +168,6 @@ fun CourseCartScreen(
                 }
             }
         }
-    }
-
-    uiState.paid?.let { paid ->
-        AlertDialog(
-            onDismissRequest = { viewModel.consumePaid() },
-            title = { Text("支付成功") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("已解锁 ${paid.orders.size} 门课程，共 ¥${formatCoursePrice(uiState.paidTotal)}")
-                    paid.orders.take(5).forEach {
-                        Text(
-                            text = "· ${it.title}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.consumePaid()
-                    onOpenOrders()
-                }) { Text("查看订单") }
-            },
-            dismissButton = {
-                TextButton(onClick = { viewModel.consumePaid() }) { Text("完成") }
-            }
-        )
     }
 }
 
@@ -257,7 +253,6 @@ private fun CartCheckoutBar(
     allSelected: Boolean,
     selectedCount: Int,
     total: Double,
-    submitting: Boolean,
     onToggleAll: () -> Unit,
     onCheckout: () -> Unit
 ) {
@@ -301,12 +296,12 @@ private fun CartCheckoutBar(
                 Spacer(Modifier.width(12.dp))
                 Button(
                     onClick = onCheckout,
-                    enabled = selectedCount > 0 && !submitting,
+                    enabled = selectedCount > 0,
                     shape = RoundedCornerShape(50),
                     colors = ButtonDefaults.buttonColors(containerColor = CartPink),
                     modifier = Modifier.height(42.dp)
                 ) {
-                    Text(if (submitting) "支付中..." else "结算($selectedCount)")
+                    Text("去结算($selectedCount)")
                 }
             }
         }
