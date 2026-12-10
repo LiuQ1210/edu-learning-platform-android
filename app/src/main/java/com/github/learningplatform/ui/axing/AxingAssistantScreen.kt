@@ -76,6 +76,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -116,9 +118,19 @@ fun AxingAssistantScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val listState = rememberLazyListState()
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
 
     LaunchedEffect(courseId, courseTitle, videoId) {
         viewModel.initCourse(courseId, courseTitle, videoId)
+    }
+
+    // 课程选择是从输入栏胶囊弹出的：先收起键盘，避免弹层被遮住
+    LaunchedEffect(state.showCoursePicker) {
+        if (state.showCoursePicker) {
+            focusManager.clearFocus()
+            keyboard?.hide()
+        }
     }
 
     // 一次性提示（记忆保存 / 会话重命名等）
@@ -243,6 +255,8 @@ fun AxingAssistantScreen(
                 onInputChange = viewModel::setInput,
                 onSelectCapability = viewModel::selectCapability,
                 onClearCapability = viewModel::clearCapability,
+                onOpenCoursePicker = viewModel::openCoursePicker,
+                onClearCourse = viewModel::clearCourse,
                 onPickImage = {
                     imagePicker.launch(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -258,9 +272,11 @@ fun AxingAssistantScreen(
             AxingCoursePicker(
                 selected = state.course,
                 courses = state.courses,
+                total = state.coursesTotal,
                 loading = state.coursesLoading,
                 error = state.coursesError,
                 onRetry = viewModel::retryCourses,
+                onLoadMore = viewModel::loadMoreCourses,
                 onSelect = viewModel::selectCourse,
                 onDismiss = viewModel::closeCoursePicker
             )
@@ -1145,6 +1161,8 @@ private fun AxingInputBar(
     onInputChange: (String) -> Unit,
     onSelectCapability: (AxingCapability) -> Unit,
     onClearCapability: () -> Unit,
+    onOpenCoursePicker: () -> Unit,
+    onClearCourse: () -> Unit,
     onPickImage: () -> Unit,
     onRemoveImage: (String) -> Unit,
     onPptPages: (Int) -> Unit,
@@ -1276,6 +1294,16 @@ private fun AxingInputBar(
                         modifier = Modifier.weight(1f),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        // 课程上下文胶囊：从课程页进来时默认带上这门课，点它可重新选课
+                        course?.let { current ->
+                            item(key = "course-context") {
+                                CourseContextChip(
+                                    course = current,
+                                    onClick = onOpenCoursePicker,
+                                    onClear = onClearCourse
+                                )
+                            }
+                        }
                         items(AxingInputCapabilities) { cap ->
                             CapabilityChip(
                                 capability = cap,
@@ -1323,6 +1351,70 @@ private fun PptPageChip(pages: Int, selected: Boolean, onClick: () -> Unit) {
             color = if (selected) Color.White else TextSecondary,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
         )
+    }
+}
+
+/** 输入栏里的课程上下文胶囊：显示当前默认课程，点它重新选课 */
+@Composable
+private fun CourseContextChip(
+    course: AxingCourse,
+    onClick: () -> Unit,
+    onClear: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = PrimaryContainer,
+        border = BorderStroke(1.dp, Primary.copy(alpha = 0.25f)),
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                AxingIcons.Summarize,
+                contentDescription = null,
+                tint = Primary,
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = course.title,
+                fontSize = 12.sp,
+                color = Primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 132.dp)
+            )
+            Spacer(Modifier.width(2.dp))
+            Icon(
+                AxingIcons.ChevronDown,
+                contentDescription = "切换课程",
+                tint = Primary,
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(Modifier.width(4.dp))
+            Box(
+                modifier = Modifier
+                    .size(16.dp)
+                    .clip(CircleShape)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onClear
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    NavIcons.Close,
+                    contentDescription = "清除课程上下文",
+                    tint = Primary,
+                    modifier = Modifier.size(12.dp)
+                )
+            }
+        }
     }
 }
 
@@ -1407,9 +1499,11 @@ private fun CapabilityChip(
 private fun AxingCoursePicker(
     selected: AxingCourse?,
     courses: List<AxingCourse>,
+    total: Int,
     loading: Boolean,
     error: String?,
     onRetry: () -> Unit,
+    onLoadMore: () -> Unit,
     onSelect: (AxingCourse) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1430,13 +1524,18 @@ private fun AxingCoursePicker(
             Row(verticalAlignment = Alignment.Top) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "选一门课程",
+                        text = "选择课程",
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary
                     )
                     Spacer(Modifier.height(4.dp))
-                    Text(text = "选好后只用于这条消息", fontSize = 14.sp, color = TextHint)
+                    Text(
+                        text = selected?.let { "已默认《${it.title}》，也可以换一门课" }
+                            ?: "选一门课程，阿星会按这门课回答",
+                        fontSize = 14.sp,
+                        color = TextHint
+                    )
                 }
                 CircleIconButton(NavIcons.Close, "关闭", onDismiss)
             }
@@ -1452,34 +1551,113 @@ private fun AxingCoursePicker(
                     Spacer(Modifier.height(8.dp))
                     TextButton(onClick = onRetry) { Text("重试") }
                 }
-                courses.isEmpty() -> Text(
+                courses.isEmpty() && selected == null -> Text(
                     text = "暂无可选课程",
                     fontSize = 14.sp,
                     color = TextHint
                 )
                 else -> LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
-                    items(courses) { course ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { onSelect(course) }
-                                .padding(vertical = 10.dp)
-                        ) {
-                            Text(
-                                text = course.title,
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (course.id == selected?.id) Primary else TextPrimary
+                    // 进入时带过来的课不在当前页里时，先钉在最上面，保证默认课程可见
+                    val pinned = selected?.takeIf { current -> courses.none { it.id == current.id } }
+                    if (pinned != null) {
+                        item(key = "current-course") {
+                            CoursePickerRow(
+                                course = pinned,
+                                selected = true,
+                                onClick = { onSelect(pinned) }
                             )
-                            if (course.subtitle.isNotBlank()) {
-                                Spacer(Modifier.height(3.dp))
-                                Text(text = course.subtitle, fontSize = 13.sp, color = TextHint)
+                        }
+                        item(key = "current-divider") {
+                            HorizontalDivider(
+                                color = Divider,
+                                modifier = Modifier.padding(vertical = 4.dp)
+                            )
+                        }
+                    }
+                    items(courses, key = { it.id }) { course ->
+                        CoursePickerRow(
+                            course = course,
+                            selected = course.id == selected?.id,
+                            onClick = { onSelect(course) }
+                        )
+                    }
+                    if (courses.size < total) {
+                        item(key = "load-more") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = !loading, onClick = onLoadMore)
+                                    .padding(vertical = 12.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (loading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("正在加载…", fontSize = 13.sp, color = TextHint)
+                                } else {
+                                    Text(
+                                        text = "加载更多（${courses.size}/$total）",
+                                        fontSize = 13.sp,
+                                        color = Primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (error != null) {
+                        item(key = "load-error") {
+                            Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                                Text(text = error, fontSize = 13.sp, color = TextSecondary)
+                                TextButton(onClick = onRetry) { Text("重试") }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CoursePickerRow(
+    course: AxingCourse,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) PrimaryContainer else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = course.title,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (selected) Primary else TextPrimary
+            )
+            if (course.subtitle.isNotBlank()) {
+                Spacer(Modifier.height(3.dp))
+                Text(text = course.subtitle, fontSize = 13.sp, color = TextHint)
+            }
+        }
+        if (selected) {
+            Icon(
+                NavIcons.Check,
+                contentDescription = "当前课程",
+                tint = Primary,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(text = "当前", fontSize = 12.sp, color = Primary)
         }
     }
 }

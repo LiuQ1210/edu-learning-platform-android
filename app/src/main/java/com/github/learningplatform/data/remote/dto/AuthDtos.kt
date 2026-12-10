@@ -146,9 +146,26 @@ data class LogoutRequest(val refreshToken: String)
 @Serializable
 data class ChangePasswordRequest(val oldPassword: String, val newPassword: String)
 
-/** 2.11 找回密码 */
+/**
+ * 2.11 找回密码：申请验证码（后端 `POST /api/v1/password/forgot/code`）。
+ *
+ * 手机号未注册也返回同样的成功文案，避免被用来枚举用户。
+ */
 @Serializable
-data class ResetPasswordRequest(val phone: String, val code: String, val newPassword: String)
+data class ForgotPasswordCodeRequest(val phone: String)
+
+/**
+ * 2.11 找回密码：验证码重置（后端 `POST /api/v1/password/forgot/reset`）。
+ *
+ * 新密码 5~20 位；两次输入必须一致；重置成功后后端吊销该账号全部 Token。
+ */
+@Serializable
+data class ResetPasswordRequest(
+    val phone: String,
+    val code: String,
+    val newPassword: String,
+    val confirmPassword: String
+)
 
 // ---------------------------------------------------------------------------
 // 3.1 / 3.2 个人资料

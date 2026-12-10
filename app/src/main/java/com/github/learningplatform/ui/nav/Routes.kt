@@ -16,6 +16,7 @@ object Routes {
     // ---- 认证流 ----
     const val LOGIN = "login"
     const val REGISTER = "register"
+    const val FORGOT_PASSWORD = "forgot_password"
 
     // ---- 主框架 ----
     const val MAIN = "main"
@@ -36,6 +37,7 @@ object Routes {
     const val ARTICLE_PUBLISH = "article_publish"
     const val ARTICLE_EDIT = "article_edit/{articleId}"
     const val TAG_ARTICLES = "tag_articles/{tagId}"
+    const val TOPIC_SQUARE = "topic_square"
     const val BLOG_HOME = "blog_home/{userId}"
 
     // ---- 我的 ----
@@ -45,13 +47,11 @@ object Routes {
     const val STUDY_STATS = "study_stats"
     const val MY_FAVORITES = "my_favorites"
     const val MY_LIKES = "my_likes"
-    const val MY_DOWNLOADS = "my_downloads"
     const val WATCH_HISTORY = "watch_history"
     /** 可指定默认筛选的观看历史：1 文章 / 2 课程 / 3 视频（缺省 2 课程，与原入口一致） */
     const val WATCH_HISTORY_PATTERN = "watch_history?targetType={targetType}"
     const val NOTES = "notes"
     const val NOTE_DETAIL = "note_detail/{noteId}"
-    const val TODOS = "todos"
     const val SETTINGS = "settings"
     const val SHIPPING_ADDRESS = "shipping_address"
     const val CHANGE_PASSWORD = "change_password"
@@ -86,9 +86,9 @@ object Routes {
     val mainRoutes: Set<String> = setOf(
         HOME, VIDEO, COMMUNITY, PROFILE,
         COURSE_DETAIL, COURSE_CART, COURSE_CHECKOUT, SEARCH, CATEGORY_ALL,
-        ARTICLE_DETAIL, ARTICLE_PUBLISH, ARTICLE_EDIT, TAG_ARTICLES, BLOG_HOME,
-        EDIT_PROFILE, MY_COURSES, MY_FAVORITES, MY_LIKES, MY_DOWNLOADS, WATCH_HISTORY,
-        NOTES, NOTE_DETAIL, TODOS, SETTINGS, CHANGE_PASSWORD, FOLLOWING, FANS, AGREEMENT
+        ARTICLE_DETAIL, ARTICLE_PUBLISH, ARTICLE_EDIT, TAG_ARTICLES, TOPIC_SQUARE, BLOG_HOME,
+        EDIT_PROFILE, MY_COURSES, MY_FAVORITES, MY_LIKES, WATCH_HISTORY,
+        NOTES, NOTE_DETAIL, SETTINGS, CHANGE_PASSWORD, FOLLOWING, FANS, AGREEMENT
     )
 
     /**

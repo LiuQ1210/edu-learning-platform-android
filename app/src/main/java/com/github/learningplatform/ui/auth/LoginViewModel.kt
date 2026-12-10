@@ -25,7 +25,9 @@ data class LoginUiState(
     val rememberMe: Boolean = false,
     /** 是否已同意《用户协议》和《隐私政策》；未勾选不允许登录 */
     val agreed: Boolean = false,
-    val agreementError: String? = null
+    val agreementError: String? = null,
+    /** 找回密码成功后的提示（如「密码已重置，请用新密码登录」） */
+    val notice: String? = null
 )
 
 @HiltViewModel
@@ -52,11 +54,21 @@ class LoginViewModel @Inject constructor(
     }
 
     fun onUsernameChange(value: String) {
-        _uiState.value = _uiState.value.copy(username = value, usernameError = null, error = null)
+        _uiState.value = _uiState.value.copy(
+            username = value,
+            usernameError = null,
+            error = null,
+            notice = null
+        )
     }
 
     fun onPasswordChange(value: String) {
-        _uiState.value = _uiState.value.copy(password = value, passwordError = null, error = null)
+        _uiState.value = _uiState.value.copy(
+            password = value,
+            passwordError = null,
+            error = null,
+            notice = null
+        )
     }
 
     fun onRememberMeChange(value: Boolean) {
@@ -68,9 +80,20 @@ class LoginViewModel @Inject constructor(
         viewModelScope.launch { runCatching { userPreferences.setAgreed(value) } }
     }
 
-    /** 找回密码（暂未开放） */
-    fun notifyForgotPassword() {
-        _uiState.value = _uiState.value.copy(error = "找回密码暂未开放，请联系管理员")
+    /**
+     * 找回密码成功回到登录页时调用：回填手机号、清空密码，并提示用新密码登录。
+     *
+     * 密码输入框必须清空 —— 用户可能还留着旧密码，直接点登录会再次失败。
+     */
+    fun applyResetResult(phone: String) {
+        _uiState.value = _uiState.value.copy(
+            username = phone,
+            password = "",
+            usernameError = null,
+            passwordError = null,
+            error = null,
+            notice = "密码已重置，请使用新密码登录"
+        )
     }
 
     fun login() {

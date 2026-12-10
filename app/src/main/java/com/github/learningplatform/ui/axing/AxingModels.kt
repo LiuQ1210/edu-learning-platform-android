@@ -13,9 +13,13 @@ import com.github.learningplatform.ui.theme.Primary
  * 页面里不再保留任何写死的演示回答。
  */
 
-enum class AxingCapability(val label: String) {
-    SUMMARY("课程摘要"),
-    QA("课程问答"),
+enum class AxingCapability(
+    val label: String,
+    /** 需要课程上下文：点这类胶囊时先弹出课程列表，默认选进入时带过来的那门课 */
+    val needsCourse: Boolean = false
+) {
+    SUMMARY("课程摘要", needsCourse = true),
+    QA("课程问答", needsCourse = true),
     VIDEO("视频总结"),
     PPT("生成 PPT"),
     STUDY("学习数据"),

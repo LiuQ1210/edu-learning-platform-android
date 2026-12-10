@@ -14,21 +14,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,23 +37,13 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.learningplatform.data.ad.TakuAds
-import com.github.learningplatform.data.remote.dto.ArticleDto
 import com.github.learningplatform.ui.ad.TakuNativeAdCard
-import com.github.learningplatform.ui.common.Avatar
-import com.github.learningplatform.ui.common.CategoryTabs
 import com.github.learningplatform.ui.common.EmptyState
 import com.github.learningplatform.ui.common.ErrorState
 import com.github.learningplatform.ui.common.LoadingState
-import com.github.learningplatform.ui.common.MetaText
-import com.github.learningplatform.ui.common.NetImage
-import com.github.learningplatform.ui.common.TagChip
-import com.github.learningplatform.ui.common.formatCount
 import com.github.learningplatform.ui.nav.NavIcons
 import com.github.learningplatform.ui.theme.Divider
-import com.github.learningplatform.ui.theme.surfaceWashBrush
-import com.github.learningplatform.ui.theme.pageGradientBrush
 import com.github.learningplatform.ui.theme.Primary
-import com.github.learningplatform.ui.theme.Surface as SurfaceColor
 import com.github.learningplatform.ui.theme.TextHint
 import com.github.learningplatform.ui.theme.TextPrimary
 import com.github.learningplatform.ui.theme.TextSecondary
@@ -67,79 +53,88 @@ import com.github.learningplatform.ui.theme.TextSecondary
  *
  * 排序：1最新 2最热 3精华；分类来自 4.1 category/tree?type=1。
  * 发布入口调用 7.3 创建文章（草稿或直接提交审核）。
+ *
+ * 版面对齐参考稿：顶部「社区 + 搜索 + 发布」扁平栏、分类文字胶囊、
+ * 「最新 / 最热 / 精华 + 话题广场」工具行，下面是白底信息流：
+ * 标题 + 右封面、摘要、作者/日期、赞/藏/评计数，条目间用细线分隔。
  */
 @Composable
 fun CommunityScreen(
     onOpenArticle: (Long) -> Unit,
     onOpenPublish: () -> Unit,
     onOpenSearch: () -> Unit,
+    onOpenTopics: () -> Unit,
     viewModel: CommunityViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-    Box(modifier = Modifier
-        .fillMaxSize()
-        .background(pageGradientBrush(strong = false, theme = "community"))
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            CommunityTopBar(onOpenPublish = onOpenPublish, onOpenSearch = onOpenSearch)
+        CommunityTopBar(onOpenPublish = onOpenPublish, onOpenSearch = onOpenSearch)
 
-            CategoryTabs(
-                items = listOf(null to "全部") + uiState.categories,
-                selectedId = uiState.selectedCategoryId,
-                onSelect = viewModel::selectCategory,
-                selectedColor = com.github.learningplatform.ui.theme.CommunityPrimary,
-                // 分类数据回来之前先铺两个骨架胶囊，避免首帧只显示孤零零一个「全部」
-                placeholderCount = if (uiState.categoriesLoaded) 0 else 2
-            )
+        CommunityCategoryTabs(
+            items = listOf(null to "全部") + uiState.categories,
+            selectedId = uiState.selectedCategoryId,
+            onSelect = viewModel::selectCategory,
+            // 分类数据回来之前先铺两个骨架胶囊，避免首帧只显示孤零零一个「全部」
+            placeholderCount = if (uiState.categoriesLoaded) 0 else 2
+        )
 
-            Spacer(Modifier.height(8.dp))
+        CommunitySortBar(
+            selected = uiState.sort,
+            onSelect = viewModel::selectSort,
+            onOpenTopics = onOpenTopics
+        )
 
-            SortTabs(selected = uiState.sort, onSelect = viewModel::selectSort)
-
-            when {
-                uiState.isLoading && uiState.articles.isEmpty() -> LoadingState()
-                uiState.error != null && uiState.articles.isEmpty() ->
-                    ErrorState(message = uiState.error.orEmpty(), onRetry = viewModel::refresh)
-                uiState.articles.isEmpty() -> EmptyState(message = "还没有文章，来写第一篇吧")
-                else -> androidx.compose.material3.pulltorefresh.PullToRefreshBox(
-                    isRefreshing = uiState.isLoading && uiState.articles.isNotEmpty(),
-                    onRefresh = viewModel::refresh,
-                    modifier = Modifier.fillMaxSize()
-                ) {
+        when {
+            uiState.isLoading && uiState.articles.isEmpty() -> LoadingState()
+            uiState.error != null && uiState.articles.isEmpty() ->
+                ErrorState(message = uiState.error.orEmpty(), onRetry = viewModel::refresh)
+            uiState.articles.isEmpty() -> EmptyState(message = "还没有文章，来写第一篇吧")
+            else -> androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+                isRefreshing = uiState.isLoading && uiState.articles.isNotEmpty(),
+                onRefresh = viewModel::refresh,
+                modifier = Modifier.fillMaxSize()
+            ) {
                 val nativeSlot = TakuAds.config.communityNative
                 val nativePosition = nativeSlot?.policy?.position?.coerceAtLeast(1) ?: 3
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(pageGradientBrush(strong = false, theme = "community")),
-                    contentPadding = PaddingValues(top = 8.dp, bottom = 88.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .background(MaterialTheme.colorScheme.surface),
+                    contentPadding = PaddingValues(top = 2.dp, bottom = 24.dp)
                 ) {
                     items(uiState.articles.take(nativePosition), key = { it.articleId }) { article ->
-                        ArticleCard(
+                        ArticleFeedItem(
                             article = article,
-                            showCategory = uiState.selectedCategoryId == null,
-                            onClick = { onOpenArticle(article.articleId) },
+                            onClick = { onOpenArticle(article.articleId) }
                         )
                     }
 
                     // 社区信息流原生广告位：是否展示、placement、卡片高度都来自后端配置
                     if (nativeSlot != null) {
                         item {
-                            TakuNativeAdCard(
-                                placementId = nativeSlot.takuPlacementId,
-                                heightDp = nativeSlot.policy.heightDp,
-                                modifier = Modifier.padding(horizontal = 16.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(MaterialTheme.colorScheme.surface)
+                                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                            ) {
+                                TakuNativeAdCard(
+                                    placementId = nativeSlot.takuPlacementId,
+                                    heightDp = nativeSlot.policy.heightDp
+                                )
+                            }
                         }
                     }
 
                     items(uiState.articles.drop(nativePosition), key = { it.articleId }) { article ->
-                        ArticleCard(
+                        ArticleFeedItem(
                             article = article,
-                            showCategory = uiState.selectedCategoryId == null,
-                            onClick = { onOpenArticle(article.articleId) },
+                            onClick = { onOpenArticle(article.articleId) }
                         )
                     }
 
@@ -169,169 +164,181 @@ fun CommunityScreen(
                         }
                     }
                 }
-                }
             }
         }
-
     }
 }
 
+/**
+ * 顶部栏：标题 + 搜索 + 发布。
+ *
+ * 参考稿的搜索是「图标 + 占位文字」的扁平入口，没有实心搜索框；
+ * 点击后仍然进入文章搜索页（type=1）。
+ */
 @Composable
 private fun CommunityTopBar(onOpenPublish: () -> Unit, onOpenSearch: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
+            .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = "社区",
-            style = MaterialTheme.typography.titleLarge,
+            fontSize = 22.sp,
             fontWeight = FontWeight.Bold,
             color = TextPrimary
         )
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(10.dp))
 
-        // 社区搜索框：样式与首页搜索框一致（同高度、同圆角、同浅色渐变底），
-        // 点击进入搜索页并直接落到「文章」类型
         Row(
             modifier = Modifier
                 .weight(1f)
-                .height(36.dp)
+                .height(40.dp)
                 .clip(RoundedCornerShape(50))
-                // 浅色下 surface 即白色，深色下自动变深蓝灰
-                .background(MaterialTheme.colorScheme.surface)
                 .clickable(onClick = onOpenSearch)
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "搜索文章",
-                style = MaterialTheme.typography.bodySmall,
-                color = TextHint,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
             Icon(
                 NavIcons.Search,
                 contentDescription = "搜索",
                 tint = Primary,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(19.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "搜索文章",
+                fontSize = 14.sp,
+                color = TextHint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
-        Spacer(Modifier.width(4.dp))
-
         IconButton(onClick = onOpenPublish, modifier = Modifier.size(40.dp)) {
-            Icon(NavIcons.Add, contentDescription = "发布", tint = Primary, modifier = Modifier.size(20.dp))
+            Icon(NavIcons.Add, contentDescription = "发布", tint = Primary, modifier = Modifier.size(22.dp))
         }
     }
 }
 
-/** 排序切换：最新 / 最热 / 精华 */
+/**
+ * 分类行：选中项是淡蓝底 + 细蓝边的胶囊，未选中项只留灰色文字。
+ *
+ * 与通用 [com.github.learningplatform.ui.common.CategoryTabs] 的区别就在这里 ——
+ * 通用组件每个分类都有描边胶囊，参考稿则是「一个选中胶囊 + 一排纯文字」。
+ */
 @Composable
-private fun SortTabs(selected: Int, onSelect: (Int) -> Unit) {
-    val options = listOf(1 to "最新", 2 to "最热", 3 to "精华")
+private fun CommunityCategoryTabs(
+    items: List<Pair<Long?, String>>,
+    selectedId: Long?,
+    onSelect: (Long?) -> Unit,
+    placeholderCount: Int = 0
+) {
     LazyRow(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(20.dp)
+            .padding(top = 4.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        items(options, key = { it.first }) { (value, label) ->
+        items(items, key = { it.first ?: -1L }) { (id, name) ->
+            val selected = id == selectedId
+            val shape = RoundedCornerShape(50)
+            Box(
+                modifier = Modifier
+                    .clip(shape)
+                    .then(
+                        if (selected) {
+                            Modifier
+                                .background(Primary.copy(alpha = 0.07f))
+                                .border(1.dp, Primary.copy(alpha = 0.38f), shape)
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .clickable { onSelect(id) }
+                    .padding(
+                        horizontal = if (selected) 16.dp else 10.dp,
+                        vertical = 6.dp
+                    )
+            ) {
+                Text(
+                    text = name,
+                    fontSize = 14.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (selected) Primary else TextSecondary,
+                    maxLines = 1
+                )
+            }
+        }
+        if (placeholderCount > 0) {
+            items(count = placeholderCount, key = { "community_category_placeholder_$it" }) { index ->
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 6.dp, vertical = 7.dp)
+                        .width(if (index % 2 == 0) 42.dp else 58.dp)
+                        .height(18.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Divider)
+                )
+            }
+        }
+    }
+}
+
+/** 排序行：最新 / 最热 / 精华（选中项短蓝线），右侧是话题广场入口 */
+@Composable
+private fun CommunitySortBar(
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    onOpenTopics: () -> Unit
+) {
+    val options = listOf(1 to "最新", 2 to "最热", 3 to "精华")
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        options.forEach { (value, label) ->
+            val isSelected = selected == value
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.clickable { onSelect(value) }
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { onSelect(value) }
+                    .padding(horizontal = 2.dp)
             ) {
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = if (selected == value) FontWeight.Bold else FontWeight.Normal,
-                    color = if (selected == value) TextPrimary else TextSecondary
+                    fontSize = 14.sp,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                    color = if (isSelected) TextPrimary else TextSecondary
                 )
                 Spacer(Modifier.height(4.dp))
                 Box(
                     modifier = Modifier
-                        .width(18.dp)
+                        .width(if (isSelected) 16.dp else 0.dp)
                         .height(2.dp)
                         .clip(RoundedCornerShape(1.dp))
-                        .background(if (selected == value) Primary else Color.Transparent)
+                        .background(if (isSelected) Primary else Color.Transparent)
                 )
             }
+            Spacer(Modifier.width(24.dp))
         }
-    }
-}
 
-@Composable
-private fun ArticleCard(
-    article: ArticleDto,
-    /** 「全部」tab 下才显示分类标签：切到某个分类后每张卡都是同一个名字，重复没意义 */
-    showCategory: Boolean,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 0.dp)
-            .clip(RoundedCornerShape(12.dp))
-            // 浅色下 surface 即白色，深色下自动变深蓝灰
-            .background(MaterialTheme.colorScheme.surface)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(12.dp)
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                // 精华标记：后端 isFeatured=1 的文章，「精华」tab 就是靠 featured=true 筛出来的
-                if (article.isFeatured) {
-                    Text(
-                        text = "精华",
-                        fontSize = 10.sp,
-                        color = Color.White,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Primary)
-                            .padding(horizontal = 4.dp, vertical = 1.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                }
-                Text(
-                    text = article.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = TextPrimary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                // 分类标签：后端 /post/list 已返回 categoryName，空值（未分类）不占位
-                if (showCategory && article.categoryName.isNotBlank()) {
-                    Spacer(Modifier.width(6.dp))
-                    TagChip(article.categoryName)
-                }
-            }
-            if (article.summary.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = article.summary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Avatar(url = article.authorAvatar, name = article.authorName, size = 20.dp)
-                Spacer(Modifier.width(6.dp))
-                MetaText(article.authorName.ifBlank { "匿名" })
-                Spacer(Modifier.width(10.dp))
-                MetaText("${formatCount(article.viewCount)} 阅读")
-                Spacer(Modifier.width(8.dp))
-                MetaText("${formatCount(article.commentCount)} 评论")
-            }
-        }
-        // 社区文章列表不显示封面图（正文里的图不带到列表卡片）
+        Spacer(Modifier.weight(1f))
+
+        Text(
+            text = "# 话题广场",
+            fontSize = 13.sp,
+            color = Primary,
+            maxLines = 1,
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .clickable(onClick = onOpenTopics)
+                .padding(horizontal = 4.dp, vertical = 4.dp)
+        )
     }
 }

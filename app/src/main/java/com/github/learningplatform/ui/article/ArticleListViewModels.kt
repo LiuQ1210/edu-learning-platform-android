@@ -143,8 +143,8 @@ class TagArticlesViewModel @Inject constructor(
     private var tagId: Long = 0L
     private var loaded = false
 
-    fun load(id: Long) {
-        if (loaded && id == tagId) return
+    fun load(id: Long, force: Boolean = false) {
+        if (!force && loaded && id == tagId) return
         tagId = id
         loaded = true
         viewModelScope.launch {

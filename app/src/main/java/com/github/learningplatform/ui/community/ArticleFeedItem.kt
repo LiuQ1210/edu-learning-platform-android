@@ -1,0 +1,183 @@
+package com.github.learningplatform.ui.community
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.github.learningplatform.data.remote.dto.ArticleDto
+import com.github.learningplatform.ui.common.Avatar
+import com.github.learningplatform.ui.common.NetImage
+import com.github.learningplatform.ui.common.formatCount
+import com.github.learningplatform.ui.nav.NavIcons
+import com.github.learningplatform.ui.theme.Divider
+import com.github.learningplatform.ui.theme.TextHint
+import com.github.learningplatform.ui.theme.TextPrimary
+import com.github.learningplatform.ui.theme.TextSecondary
+
+/**
+ * 社区信息流单条内容（对齐参考稿）：
+ *
+ * ```
+ * 标题（最多两行）                          [封面]
+ * 摘要（最多两行）
+ * 头像 作者 · 2026年11月19日
+ * ♡ 12        ☆ 3        ▢ 5
+ * ─────────────────────────────
+ * ```
+ *
+ * 卡片本身不再套圆角描边容器 —— 参考稿是一整块白底列表，
+ * 条目之间只用一条比正文更靠左的细分隔线切开。
+ */
+@Composable
+fun ArticleFeedItem(
+    article: ArticleDto,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    showDivider: Boolean = true
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surface)
+            .clickable(onClick = onClick)
+    ) {
+        // 标题 + 摘要占左侧一列，封面固定右上角：摘要在左列里换行，
+        // 不会被封面挤成「先宽后窄」的怪形状（参考稿就是这个排版）。
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 14.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = article.title,
+                    fontSize = 16.sp,
+                    lineHeight = 23.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (article.summary.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = article.summary,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        color = TextSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (article.coverUrl.isNotBlank()) {
+                Spacer(Modifier.width(12.dp))
+                NetImage(
+                    url = article.coverUrl,
+                    modifier = Modifier.size(76.dp),
+                    radius = 8.dp
+                )
+            }
+        }
+
+        val date = formatPublishDate(article.publishTime)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Avatar(url = article.authorAvatar, name = article.authorName, size = 20.dp)
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = buildString {
+                    append(article.authorName.ifBlank { "匿名" })
+                    if (date.isNotBlank()) append(" · ").append(date)
+                },
+                fontSize = 12.sp,
+                color = TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FeedMetric(NavIcons.FavoriteOutline, article.likeCount, "点赞")
+            FeedMetric(NavIcons.StarOutline, article.favoriteCount, "收藏")
+            FeedMetric(NavIcons.CommentOutline, article.commentCount, "评论")
+        }
+
+        if (showDivider) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp)
+                    .height(0.5.dp)
+                    .background(Divider)
+            )
+        }
+    }
+}
+
+/** 计数位：空心图标 + 数字，轻到不抢标题，但一眼能扫到互动量 */
+@Composable
+private fun FeedMetric(icon: ImageVector, count: Int, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = TextHint,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(
+            text = formatCount(count),
+            fontSize = 12.sp,
+            color = TextHint,
+            maxLines = 1
+        )
+    }
+}
+
+private val publishDateRegex = Regex("""(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})""")
+
+/**
+ * 后端时间 → 参考稿的「2026年11月19日」。
+ *
+ * 后端 createTime 形如 `2026-11-19 10:30:00`（也可能是 ISO 带 T），
+ * 这里只取日期部分重排；解析不出来时退回原串的前 10 个字符，
+ * 不为了一个日期把整条卡片变成异常。
+ */
+internal fun formatPublishDate(raw: String): String {
+    val text = raw.trim()
+    if (text.isBlank()) return ""
+    val match = publishDateRegex.find(text) ?: return text.take(10)
+    val (year, month, day) = match.destructured
+    return "${year}年${month.toIntOrNull() ?: month}月${day.toIntOrNull() ?: day}日"
+}

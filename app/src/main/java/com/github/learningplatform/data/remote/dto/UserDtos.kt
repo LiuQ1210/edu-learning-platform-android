@@ -59,18 +59,6 @@ data class ViewHistoryItemDto(
     val lastViewTime: String = ""
 )
 
-/** 3.11 下载记录 */
-@Serializable
-data class DownloadRecordDto(
-    val id: Long,
-    val resourceId: Long = 0,
-    val resourceType: Int = 1,
-    val resourceTitle: String = "",
-    val fileName: String = "",
-    val fileSize: Long = 0,
-    val createTime: String = ""
-)
-
 /** 3.12 签到日历（月度统计） */
 @Serializable
 data class SignCalendarDto(
@@ -83,8 +71,7 @@ data class SignCalendarDto(
  * 我的主页聚合数据（后端 `GET /api/v1/user/home`）。
  *
  * 后端一次返回资料 + 关注数 + 粉丝数 + 获赞数，避免首页连调三个接口。
- * 注意：该接口只返回**当前登录用户**，不接收 userId
- * （他人主页的资料后端暂未提供，只能查到关注/粉丝数与关注状态）。
+ * 该接口只返回**当前登录用户**；他人主页资料走 `/user/publicProfile`。
  */
 @Serializable
 data class UserHomeDto(

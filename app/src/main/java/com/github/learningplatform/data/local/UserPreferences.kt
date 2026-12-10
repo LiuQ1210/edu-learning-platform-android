@@ -12,9 +12,6 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.serialization.decodeFromString
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -26,10 +23,6 @@ import javax.inject.Singleton
  */
 internal val Context.appDataStore: DataStore<Preferences> by
     preferencesDataStore(name = Constants.DATASTORE_NAME)
-
-private val exchangeRecordJson = Json { ignoreUnknownKeys = true }
-
-private const val MAX_EXCHANGE_RECORDS = 50
 
 /**
  * 本地登录态（v1 Token 版）。
@@ -52,8 +45,6 @@ class UserPreferences @Inject constructor(
         val SHIP_PHONE = stringPreferencesKey("ship_phone")
         val SHIP_REGION = stringPreferencesKey("ship_region")
         val SHIP_DETAIL = stringPreferencesKey("ship_detail")
-        val EXCHANGE_RECORDS = stringPreferencesKey("exchange_records")
-        val EXCHANGE_RECORDS_SEEDED = booleanPreferencesKey("exchange_records_seeded")
         /** 是否已同意《用户协议》《隐私政策》：勾选过一次后不再重复要求 */
         val AGREED = booleanPreferencesKey("agreement_agreed")
     }
@@ -90,38 +81,7 @@ class UserPreferences @Inject constructor(
         )
     }
 
-    /** 兑换记录：最新的排在最前 */
-    val exchangeRecords: Flow<List<ExchangeRecord>> = context.appDataStore.data.map { prefs ->
-        decodeExchangeRecords(prefs[Keys.EXCHANGE_RECORDS])
-    }
-
-    suspend fun addExchangeRecord(record: ExchangeRecord) {
-        context.appDataStore.edit { prefs ->
-            val current = decodeExchangeRecords(prefs[Keys.EXCHANGE_RECORDS])
-            prefs[Keys.EXCHANGE_RECORDS] = exchangeRecordJson.encodeToString(
-                (listOf(record) + current).take(MAX_EXCHANGE_RECORDS)
-            )
-        }
-    }
-
-    /** 首次进入兑换记录页时写入几条演示数据，方便查看列表样式 */
-    suspend fun seedExchangeRecordsIfNeeded(records: List<ExchangeRecord>) {
-        context.appDataStore.edit { prefs ->
-            if (prefs[Keys.EXCHANGE_RECORDS_SEEDED] == true) return@edit
-            if (prefs[Keys.EXCHANGE_RECORDS].isNullOrBlank()) {
-                prefs[Keys.EXCHANGE_RECORDS] = exchangeRecordJson.encodeToString(records)
-            }
-            prefs[Keys.EXCHANGE_RECORDS_SEEDED] = true
-        }
-    }
-
-    private fun decodeExchangeRecords(raw: String?): List<ExchangeRecord> {
-        if (raw.isNullOrBlank()) return emptyList()
-        return runCatching {
-            exchangeRecordJson.decodeFromString<List<ExchangeRecord>>(raw)
-        }.getOrDefault(emptyList())
-    }
-
+    /** 保存兑换奖品用的收货信息 */
     suspend fun saveShippingAddress(address: ShippingAddress) {
         context.appDataStore.edit {
             it[Keys.SHIP_RECEIVER] = address.receiver
@@ -201,7 +161,7 @@ class UserPreferences @Inject constructor(
     }
 
     /**
-     * 退出登录时清除：登录态资料、收货地址、本地兑换记录；
+     * 退出登录时清除：登录态资料、收货地址；
      * 保留最近手机号（下次登录回填）、主题模式、协议同意标记。
      */
     suspend fun clearOnLogout() {
@@ -215,8 +175,6 @@ class UserPreferences @Inject constructor(
             p.remove(Keys.SHIP_PHONE)
             p.remove(Keys.SHIP_REGION)
             p.remove(Keys.SHIP_DETAIL)
-            p.remove(Keys.EXCHANGE_RECORDS)
-            p.remove(Keys.EXCHANGE_RECORDS_SEEDED)
         }
     }
 }

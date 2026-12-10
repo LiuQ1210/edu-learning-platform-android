@@ -2,7 +2,6 @@ package com.github.learningplatform.ui.mine
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.github.learningplatform.data.remote.dto.DownloadRecordDto
 import com.github.learningplatform.data.remote.dto.UserTargetItemDto
 import com.github.learningplatform.data.repository.UserRepository
 import com.github.learningplatform.ui.PagedUiState
@@ -74,92 +73,6 @@ class LikesViewModel @Inject constructor(
             )
             try {
                 val page = userRepository.getLikes(nextPage, 20, snapshot.targetType)
-                if (_uiState.value.isStaleRequest(generation)) return@launch
-                val accumulated = if (reset) page.list else snapshot.items + page.list
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    isLoadingMore = false,
-                    error = null,
-                    items = accumulated,
-                    pageNum = nextPage,
-                    hasMore = accumulated.size < page.total
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                if (_uiState.value.isStaleRequest(generation)) return@launch
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    isLoadingMore = false,
-                    error = if (reset) e.readableMessage() else _uiState.value.error
-                )
-            }
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// 我的下载记录（3.11）
-//
-// 注意：这个列表**不代表本地已下载的文件**，只是服务端的下载流水。
-// 真正的离线下载（文件落盘、断点续传、存储权限）不在本阶段范围，
-// 所以这里没有提供「播放本地文件」的能力，点击行为是打开对应内容页。
-// ---------------------------------------------------------------------------
-
-data class DownloadsUiState(
-    val isLoading: Boolean = false,
-    val isLoadingMore: Boolean = false,
-    val error: String? = null,
-    val resourceType: Int? = null,
-    val items: List<DownloadRecordDto> = emptyList(),
-    val pageNum: Int = 1,
-    val hasMore: Boolean = false,
-    val message: String? = null,
-    override val generation: Int = 0
-) : PagedUiState
-
-@HiltViewModel
-class DownloadsViewModel @Inject constructor(
-    private val userRepository: UserRepository
-) : ViewModel() {
-
-    private val _uiState = MutableStateFlow(DownloadsUiState())
-    val uiState: StateFlow<DownloadsUiState> = _uiState.asStateFlow()
-
-    init { load(reset = true) }
-
-    fun refresh() = load(reset = true)
-
-    fun consumeMessage() {
-        _uiState.value = _uiState.value.copy(message = null)
-    }
-
-    fun selectType(resourceType: Int?) {
-        if (resourceType == _uiState.value.resourceType) return
-        _uiState.value = _uiState.value.copy(resourceType = resourceType)
-        load(reset = true)
-    }
-
-    fun loadMore() {
-        val state = _uiState.value
-        if (state.isLoadingMore || state.isLoading || !state.hasMore) return
-        load(reset = false)
-    }
-
-    private fun load(reset: Boolean) {
-        val snapshot = _uiState.value
-        val nextPage = if (reset) 1 else snapshot.pageNum + 1
-        val generation = if (reset) snapshot.generation + 1 else snapshot.generation
-
-        viewModelScope.launch {
-            _uiState.value = snapshot.copy(
-                isLoading = reset,
-                isLoadingMore = !reset,
-                error = if (reset) null else snapshot.error,
-                generation = generation
-            )
-            try {
-                val page = userRepository.getDownloadRecords(nextPage, 20, snapshot.resourceType)
                 if (_uiState.value.isStaleRequest(generation)) return@launch
                 val accumulated = if (reset) page.list else snapshot.items + page.list
                 _uiState.value = _uiState.value.copy(

@@ -116,15 +116,21 @@ class EditProfileViewModel @Inject constructor(
                         bio = state.bio.ifBlank { null }
                     )
                 )
-                // 同步本地缓存昵称/头像，个人主页与社区主页首屏都直接用最新资料
-                userPreferences.saveLoginInfo(
-                    token = userPreferences.getToken(),
-                    userId = userPreferences.userId.first(),
-                    userName = state.nickname,
-                    phone = userPreferences.phone.first(),
-                    avatar = state.avatar,
-                    nickname = state.nickname
-                )
+                // 同步本地缓存昵称/头像，个人主页与社区主页首屏都直接用最新资料。
+                // 只有持久化登录（记住我）才回写：否则 saveLoginInfo 会写入
+                // 「有 userId、没有 token」的脏登录态，冷启动时被误判为已登录，
+                // 随后所有鉴权接口 401（个人主页最先暴露）。
+                val persistedToken = userPreferences.getToken()
+                if (persistedToken.isNotBlank()) {
+                    userPreferences.saveLoginInfo(
+                        token = persistedToken,
+                        userId = userPreferences.userId.first(),
+                        userName = state.nickname,
+                        phone = userPreferences.phone.first(),
+                        avatar = state.avatar,
+                        nickname = state.nickname
+                    )
+                }
                 _uiState.value = _uiState.value.copy(
                     saving = false,
                     saved = true,

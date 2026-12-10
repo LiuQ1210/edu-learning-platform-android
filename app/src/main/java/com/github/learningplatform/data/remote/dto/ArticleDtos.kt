@@ -18,6 +18,8 @@ data class ArticleDto(
     val viewCount: Int = 0,
     val likeCount: Int = 0,
     val commentCount: Int = 0,
+    /** 收藏数：后端 /post/list 已返回 favoriteCount，列表卡片的星标计数用 */
+    val favoriteCount: Int = 0,
     val publishTime: String = "",
     /** 是否精华（后端 `isFeatured`：1/0，「精华」tab 就是 featured=true 过滤出来的） */
     val isFeatured: Boolean = false,
