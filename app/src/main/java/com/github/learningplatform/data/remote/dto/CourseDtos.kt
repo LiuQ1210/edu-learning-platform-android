@@ -124,6 +124,13 @@ data class CourseDetailDto(
     val authorName: String = "",
     val isJoined: Boolean = false,
     /**
+     * 当前用户是否已把该课程加入购物车（后端 `course.inCart`）。
+     *
+     * null = 老后端没返回该字段，此时由 ViewModel 回读购物车列表兜底；
+     * false/true = 新后端明确给出的加购态，详情页直接使用，不再多发一次请求。
+     */
+    val inCart: Boolean? = null,
+    /**
      * 后端计算出的全课锁定态。
      *
      * null = 老后端没返回该字段，UI 回退到「免费/已加入」判断；

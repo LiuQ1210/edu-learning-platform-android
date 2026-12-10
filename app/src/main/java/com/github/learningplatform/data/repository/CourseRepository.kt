@@ -485,6 +485,9 @@ class CourseRepository @Inject constructor(
             authorId = course.long("authorId"),
             authorName = course.str("authorName"),
             isJoined = course.bool("isJoined"),
+            // 详情接口已返回 course.inCart（当前用户是否已加购）。
+            // 保留 null 兼容老后端：没有该字段时由 ViewModel 回读 cart/list 兜底。
+            inCart = (course["inCart"] as? JsonPrimitive)?.booleanOrNull,
             // 老后端可能没有该字段：保留 null，让 UI 走旧判断；新后端 true/false 为准
             videoLocked = course["videoLocked"]?.let {
                 (it as? JsonPrimitive)?.booleanOrNull

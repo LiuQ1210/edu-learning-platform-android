@@ -49,7 +49,7 @@ data class CourseDetailUiState(
     /**
      * 该课程是否已在购物车。
      *
-     * 课程详情接口不返回加购态，只能进页面时回读 `cart/list` 判断；
+     * 新后端详情直接返回 `course.inCart`；老后端没有该字段时回读 `cart/list` 兜底。
      * 加购成功后本地同步置 true，底部按钮随之变成「去结算」。
      */
     val inCart: Boolean = false,
@@ -137,15 +137,15 @@ class CourseDetailViewModel @Inject constructor(
                     isFavorited = favIds.contains(id),
                     myUserId = myUid,
                     publisher = publisher,
-                    // 先按「未加购」渲染，购物车回读结果到了再纠正：
-                    // 不让 cart/list 的耗时（或失败）拖住整页 Loading
-                    inCart = false
+                    // 新后端详情直接带 course.inCart；老后端为 null 时先按未加购渲染，
+                    // 等购物车回读结果到了再纠正，不让 cart/list 拖住整页 Loading
+                    inCart = detail.inCart ?: false
                 )
                 // 评论列表
                 loadComments()
-                // 详情接口不带加购态：回读购物车判断这门付费课是否已经加购，
-                // 避免「加购后再次进详情仍显示加入购物车」
-                refreshCartState()
+                // 只有老后端没有 inCart 字段时才回读购物车兜底；
+                // 新后端一次详情请求就能拿到加购态，不用再发 cart/list
+                if (detail.inCart == null) refreshCartState()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -156,6 +156,10 @@ class CourseDetailViewModel @Inject constructor(
 
     /**
      * 回读「这门课在不在购物车」。
+     *
+     * 用于两种情况：
+     *  - 老后端详情没有 `inCart` 字段时兜底；
+     *  - 从购物车页返回 / 上下文变化时刷新（详情里的 inCart 只是上次加载的快照）。
      *
      * 查询失败（未登录 / 网络抖动 / 购物车接口异常）返回 null，由调用方保留旧状态：
      * 失败不等于没加购，不能把「去结算」误降级回「加入购物车」。
@@ -235,10 +239,12 @@ class CourseDetailViewModel @Inject constructor(
                     myRatingContent = ratingPage?.items
                         ?.firstOrNull { it.userId == _uiState.value.myUserId }
                         ?.comment ?: _uiState.value.myRatingContent,
-                    isFavorited = _uiState.value.isFavorited
+                    isFavorited = _uiState.value.isFavorited,
+                    // 下拉重新拉详情时，加购态也以这次详情返回的 inCart 为准
+                    inCart = detail.inCart ?: _uiState.value.inCart
                 )
-                // 下拉刷新时加购态也回源：可能在购物车页移除/结算过
-                refreshCartState()
+                // 老后端没有 inCart 字段时才回读购物车兜底
+                if (detail.inCart == null) refreshCartState()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -307,6 +313,8 @@ class CourseDetailViewModel @Inject constructor(
                 _uiState.value = _uiState.value.copy(
                     purchasing = false,
                     detail = fresh ?: _uiState.value.detail?.copy(isJoined = true),
+                    // 付费购买成功后后端可能已把课移出购物车，以重拉到的详情为准
+                    inCart = fresh?.inCart ?: _uiState.value.inCart,
                     message = if (result == null) {
                         "已加入课程，可以观看全部视频"
                     } else {
@@ -337,7 +345,9 @@ class CourseDetailViewModel @Inject constructor(
                 courseRepository.addCourseToCart(courseId)
                 _uiState.value = _uiState.value.copy(
                     cartAdding = false,
-                    // 本地同步加购态：即使不去购物车，返回本页也显示「去结算」
+                    // 本地同步加购态：detail.inCart 与 UI 状态一起改，
+                    // 即使不去购物车，返回本页也显示「去结算」
+                    detail = _uiState.value.detail?.copy(inCart = true),
                     inCart = true,
                     message = "已加入购物车"
                 )
