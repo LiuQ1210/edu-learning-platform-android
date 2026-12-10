@@ -29,12 +29,10 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        // 后端 BaseUrl：默认指向当前部署的演示服务器。
+        // 后端 BaseUrl：默认指向局域网测试服 192.168.100.3:1000。
         //
-        // 本机联调时用 -PbaseUrl 覆盖，不需要改代码：
-        //   ./gradlew :app:assembleDebug -PbaseUrl=http://127.0.0.1:80/
-        // 本机后端是 server.port=80、context-path=/；模拟器走 adb reverse tcp:80 tcp:80
-        // （Android 16 起 10.0.2.2 会被「本地网络访问限制」拦截，回环地址不受影响）。
+        // 需要临时换地址时用 -PbaseUrl 覆盖，不需要改代码：
+        //   ./gradlew :app:assembleDebug -PbaseUrl=http://192.168.100.3:1000/
         // Retrofit 要求 baseUrl 必须以 / 结尾，这里统一补齐。
         val rawBaseUrl = (project.findProperty("baseUrl") as String?)?.trim()
             ?.takeIf { it.isNotEmpty() }
