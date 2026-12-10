@@ -151,15 +151,16 @@ class AxingViewModel @Inject constructor(
 
     /**
      * 选择能力。课程摘要 / 课程问答依赖课程上下文：
-     * 点中后弹出课程列表，列表默认高亮进入时带过来的那门课；
-     * 已选中时再点一次是「重新选课」，取消选中走胶囊上的 ×。
+     * 第一次点选中胶囊，若还没有课程就默认选中课程列表第一条；
+     * **再次点已选中的胶囊**才弹出课程列表，选完课程就按这门课回答。
+     * 取消选中走胶囊上的 ×。
      */
     fun selectCapability(capability: AxingCapability) {
         val current = _state.value.capability
         when {
             current != capability -> {
                 update { it.copy(capability = capability) }
-                if (capability.needsCourse) openCoursePicker()
+                if (capability.needsCourse) ensureDefaultCourse()
             }
             capability.needsCourse -> openCoursePicker()
             else -> update { it.copy(capability = null) }
@@ -172,6 +173,7 @@ class AxingViewModel @Inject constructor(
 
     fun useSuggestion(suggestion: AxingSuggestion) {
         update { it.copy(input = suggestion.text, capability = suggestion.capability) }
+        if (suggestion.capability.needsCourse) ensureDefaultCourse()
     }
 
     fun consumeNotice() {
@@ -223,6 +225,20 @@ class AxingViewModel @Inject constructor(
         loadCourses(page = current.coursesPage + 1)
     }
 
+    /**
+     * 课程类能力被选中时的兜底：还没有课程上下文就默认选列表第一条。
+     * 课程没加载过时先拉第一页，拉到后由 [loadCourses] 补上默认课程。
+     */
+    private fun ensureDefaultCourse() {
+        val current = _state.value
+        if (current.course != null) return
+        if (current.courses.isNotEmpty()) {
+            update { it.copy(course = it.courses.first()) }
+        } else if (!current.coursesLoading) {
+            loadCourses()
+        }
+    }
+
     private fun loadCourses(page: Int = 1) {
         if (_state.value.coursesLoading) return
         update { it.copy(coursesLoading = true, coursesError = null) }
@@ -238,11 +254,19 @@ class AxingViewModel @Inject constructor(
                     } else {
                         (it.courses + mapped).distinctBy { course -> course.id }
                     }
+                    // 还没选过课程时（例如刚点中课程摘要），默认选中第一条；
+                    // 从课程页进来或用户手动选过的课程不覆盖。
+                    val defaultCourse = if (page <= 1 && it.course == null) {
+                        merged.firstOrNull()
+                    } else {
+                        null
+                    }
                     it.copy(
                         coursesLoading = false,
                         courses = merged,
                         coursesTotal = result.total.toInt(),
-                        coursesPage = page
+                        coursesPage = page,
+                        course = defaultCourse ?: it.course
                     )
                 }
             } catch (e: CancellationException) {
@@ -255,11 +279,6 @@ class AxingViewModel @Inject constructor(
 
     fun selectCourse(course: AxingCourse) {
         update { it.copy(course = course, showCoursePicker = false) }
-    }
-
-    /** 清掉课程上下文：之后按自由问答（或视频 / 数据等能力）处理 */
-    fun clearCourse() {
-        update { it.copy(course = null) }
     }
 
     /** 追加待发送图片：去重、最多 3 张（后端 `/agent/chat` 同一上限） */

@@ -255,8 +255,6 @@ fun AxingAssistantScreen(
                 onInputChange = viewModel::setInput,
                 onSelectCapability = viewModel::selectCapability,
                 onClearCapability = viewModel::clearCapability,
-                onOpenCoursePicker = viewModel::openCoursePicker,
-                onClearCourse = viewModel::clearCourse,
                 onPickImage = {
                     imagePicker.launch(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -1161,19 +1159,22 @@ private fun AxingInputBar(
     onInputChange: (String) -> Unit,
     onSelectCapability: (AxingCapability) -> Unit,
     onClearCapability: () -> Unit,
-    onOpenCoursePicker: () -> Unit,
-    onClearCourse: () -> Unit,
     onPickImage: () -> Unit,
     onRemoveImage: (String) -> Unit,
     onPptPages: (Int) -> Unit,
     onSend: () -> Unit
 ) {
     val placeholder = when {
+        // 课程类能力：输入框直接提示当前课程，和胶囊选中态对应
+        course != null && (capability == null || capability.needsCourse) ->
+            "就《${course.title}》提问…"
         capability != null -> "可以补充要求，也可以直接发送"
-        course != null -> "就《${course.title}》提问…"
         else -> "问课程、查数据、做 PPT..."
     }
-    val canSend = input.isNotBlank() || images.isNotEmpty() || capability != null
+    // 课程问答 / 课程摘要是「就某门课提问」，必须先有输入内容；
+    // 视频总结、数据查询等能力可以直接发送。
+    val canSend = input.isNotBlank() || images.isNotEmpty() ||
+        (capability != null && !capability.needsCourse)
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -1294,16 +1295,6 @@ private fun AxingInputBar(
                         modifier = Modifier.weight(1f),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        // 课程上下文胶囊：从课程页进来时默认带上这门课，点它可重新选课
-                        course?.let { current ->
-                            item(key = "course-context") {
-                                CourseContextChip(
-                                    course = current,
-                                    onClick = onOpenCoursePicker,
-                                    onClear = onClearCourse
-                                )
-                            }
-                        }
                         items(AxingInputCapabilities) { cap ->
                             CapabilityChip(
                                 capability = cap,
@@ -1351,70 +1342,6 @@ private fun PptPageChip(pages: Int, selected: Boolean, onClick: () -> Unit) {
             color = if (selected) Color.White else TextSecondary,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
         )
-    }
-}
-
-/** 输入栏里的课程上下文胶囊：显示当前默认课程，点它重新选课 */
-@Composable
-private fun CourseContextChip(
-    course: AxingCourse,
-    onClick: () -> Unit,
-    onClear: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = PrimaryContainer,
-        border = BorderStroke(1.dp, Primary.copy(alpha = 0.25f)),
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .clickable(onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                AxingIcons.Summarize,
-                contentDescription = null,
-                tint = Primary,
-                modifier = Modifier.size(14.dp)
-            )
-            Spacer(Modifier.width(5.dp))
-            Text(
-                text = course.title,
-                fontSize = 12.sp,
-                color = Primary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 132.dp)
-            )
-            Spacer(Modifier.width(2.dp))
-            Icon(
-                AxingIcons.ChevronDown,
-                contentDescription = "切换课程",
-                tint = Primary,
-                modifier = Modifier.size(14.dp)
-            )
-            Spacer(Modifier.width(4.dp))
-            Box(
-                modifier = Modifier
-                    .size(16.dp)
-                    .clip(CircleShape)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onClear
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    NavIcons.Close,
-                    contentDescription = "清除课程上下文",
-                    tint = Primary,
-                    modifier = Modifier.size(12.dp)
-                )
-            }
-        }
     }
 }
 
@@ -1524,7 +1451,7 @@ private fun AxingCoursePicker(
             Row(verticalAlignment = Alignment.Top) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "选择课程",
+                        text = "选一门课程",
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary
@@ -1532,7 +1459,7 @@ private fun AxingCoursePicker(
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = selected?.let { "已默认《${it.title}》，也可以换一门课" }
-                            ?: "选一门课程，阿星会按这门课回答",
+                            ?: "选好后阿星会按这门课回答",
                         fontSize = 14.sp,
                         color = TextHint
                     )
