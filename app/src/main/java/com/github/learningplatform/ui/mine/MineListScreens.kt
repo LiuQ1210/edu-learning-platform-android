@@ -41,7 +41,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.github.learningplatform.data.remote.dto.DownloadRecordDto
 import com.github.learningplatform.data.remote.dto.MyCourseDto
 import com.github.learningplatform.data.remote.dto.UserTargetItemDto
 import com.github.learningplatform.data.remote.dto.ViewHistoryItemDto

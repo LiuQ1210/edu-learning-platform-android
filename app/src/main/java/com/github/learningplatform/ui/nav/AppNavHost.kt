@@ -42,6 +42,7 @@ import com.github.learningplatform.ui.theme.TabProfileInk
 import com.github.learningplatform.ui.theme.TabProfileWash
 import com.github.learningplatform.ui.article.ArticleEditScreen
 import com.github.learningplatform.ui.article.TagArticlesScreen
+import com.github.learningplatform.ui.auth.ForgotPasswordScreen
 import com.github.learningplatform.ui.auth.LoginScreen
 import com.github.learningplatform.ui.auth.RegisterScreen
 import com.github.learningplatform.ui.checkin.CheckinRecordScreen
@@ -49,6 +50,7 @@ import com.github.learningplatform.ui.checkin.CheckinTaskScreen
 import com.github.learningplatform.ui.checkin.TaskCenterNavBus
 import com.github.learningplatform.ui.checkin.TaskCenterTarget
 import com.github.learningplatform.ui.community.CommunityScreen
+import com.github.learningplatform.ui.community.TopicSquareScreen
 import com.github.learningplatform.ui.course.CategoryAllScreen
 import com.github.learningplatform.ui.course.CourseCartScreen
 import com.github.learningplatform.ui.course.CourseCheckoutScreen
@@ -60,7 +62,6 @@ import com.github.learningplatform.ui.mine.ChangePasswordScreen
 import com.github.learningplatform.ui.mine.AgreementScreen
 import com.github.learningplatform.ui.mine.EditProfileScreen
 import com.github.learningplatform.ui.mine.FavoritesScreen
-import com.github.learningplatform.ui.mine.DownloadsScreen
 import com.github.learningplatform.ui.mine.LikesScreen
 import com.github.learningplatform.ui.mine.MyCoursesScreen
 import com.github.learningplatform.ui.mine.MyOrdersScreen
@@ -80,7 +81,6 @@ import com.github.learningplatform.ui.mall.PrizeExchangeScreen
 import com.github.learningplatform.ui.mall.PrizeExchangeSuccessScreen
 import com.github.learningplatform.ui.note.NoteDetailScreen
 import com.github.learningplatform.ui.note.NotesScreen
-import com.github.learningplatform.ui.todo.TodosScreen
 import com.github.learningplatform.ui.video.PlayerScreen
 import com.github.learningplatform.ui.video.VideoScreen
 
@@ -115,14 +115,23 @@ fun AppNavHost(
 private fun RootNavHost(navController: NavHostController, startDestination: String) {
     NavHost(navController = navController, startDestination = startDestination) {
 
-        composable(Routes.LOGIN) {
+        composable(Routes.LOGIN) { entry ->
+            // 找回密码成功时把手机号写进登录页的 SavedStateHandle：
+            // 登录页的 ViewModel 一直存活，直接改 DataStore 不会触发回填。
+            val resetPhone by entry.savedStateHandle
+                .getStateFlow<String?>(RESET_PHONE_KEY, null)
+                .collectAsStateWithLifecycle()
+
             LoginScreen(
                 onLoginSuccess = {
                     navController.navigate(Routes.MAIN) {
                         popUpTo(Routes.LOGIN) { inclusive = true }
                     }
                 },
-                onNavigateToRegister = { navController.navigate(Routes.REGISTER) }
+                onNavigateToRegister = { navController.navigate(Routes.REGISTER) },
+                onNavigateToForgotPassword = { navController.navigate(Routes.FORGOT_PASSWORD) },
+                resetPhone = resetPhone,
+                onResetPhoneHandled = { entry.savedStateHandle[RESET_PHONE_KEY] = null }
             )
         }
 
@@ -131,6 +140,18 @@ private fun RootNavHost(navController: NavHostController, startDestination: Stri
                 // 注册成功不自动登录，返回登录页由用户手动登录
                 onRegisterSuccess = { navController.popBackStack() },
                 onNavigateToLogin = { navController.popBackStack() }
+            )
+        }
+
+        composable(Routes.FORGOT_PASSWORD) {
+            ForgotPasswordScreen(
+                onBack = { navController.popBackStack() },
+                onResetSuccess = { phone ->
+                    navController.previousBackStackEntry
+                        ?.savedStateHandle
+                        ?.set(RESET_PHONE_KEY, phone)
+                    navController.popBackStack()
+                }
             )
         }
 
@@ -251,7 +272,7 @@ private fun RootNavHost(navController: NavHostController, startDestination: Stri
             )
         }
 
-        // 兑换记录：本机记录列表，商城顶部与兑换成功页都可进入
+        // 兑换记录：后端 `GET /api/v1/shop/order/list`，商城顶部与兑换成功页都可进入
         composable(Routes.EXCHANGE_RECORDS) {
             ExchangeRecordsScreen(
                 onGoMall = { navController.popBackStack() },
@@ -453,7 +474,6 @@ fun MainScaffold(
                     if (focusId > 0L) videoViewModel.setFocus(focusId)
                 }
                 VideoScreen(
-                    onOpenCourse = { navController.navigate(Routes.courseDetail(it)) },
                     onOpenPlayer = onOpenPlayer
                 )
             }
@@ -463,7 +483,8 @@ fun MainScaffold(
                     onOpenArticle = { navController.navigate(Routes.articleDetail(it)) },
                     onOpenPublish = { navController.navigate(Routes.ARTICLE_PUBLISH) },
                     // 社区搜索默认落到「文章」页（type=1）
-                    onOpenSearch = { navController.navigate(Routes.search(type = 1)) }
+                    onOpenSearch = { navController.navigate(Routes.search(type = 1)) },
+                    onOpenTopics = { navController.navigate(Routes.TOPIC_SQUARE) }
                 )
             }
 
@@ -480,9 +501,7 @@ fun MainScaffold(
                     onOpenHistory = { navController.navigate(Routes.WATCH_HISTORY) },
                     onOpenFavorites = { navController.navigate(Routes.MY_FAVORITES) },
                     onOpenLikes = { navController.navigate(Routes.MY_LIKES) },
-                    onOpenDownloads = { navController.navigate(Routes.MY_DOWNLOADS) },
                     onOpenNotes = { navController.navigate(Routes.NOTES) },
-                    onOpenTodos = { navController.navigate(Routes.TODOS) },
                     onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                     onLoggedOut = onLoggedOut
                 )
@@ -625,6 +644,13 @@ fun MainScaffold(
                 )
             }
 
+            composable(Routes.TOPIC_SQUARE) {
+                TopicSquareScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenTopic = { navController.navigate(Routes.tagArticles(it)) }
+                )
+            }
+
             composable(
                 route = Routes.BLOG_HOME,
                 arguments = listOf(navArgument("userId") { type = NavType.LongType })
@@ -705,18 +731,6 @@ fun MainScaffold(
                 )
             }
 
-            composable(Routes.MY_DOWNLOADS) {
-                DownloadsScreen(
-                    onBack = { navController.popBackStack() },
-                    // 下载记录的 resourceType 与点赞的 targetType 是两套语义，
-                    // 但跳转目标一致：文章详情 / 课程详情
-                    onOpenTarget = { type, id ->
-                        if (type == 1) navController.navigate(Routes.articleDetail(id))
-                        else navController.navigate(Routes.courseDetail(id))
-                    }
-                )
-            }
-
             composable(
                 route = Routes.WATCH_HISTORY_PATTERN,
                 arguments = listOf(
@@ -756,10 +770,6 @@ fun MainScaffold(
                     noteId = entry.arguments?.getLong("noteId") ?: 0L,
                     onBack = { navController.popBackStack() }
                 )
-            }
-
-            composable(Routes.TODOS) {
-                TodosScreen(onBack = { navController.popBackStack() })
             }
 
             composable(Routes.SETTINGS) {
@@ -808,8 +818,7 @@ fun MainScaffold(
                             popUpTo(Routes.HOME) { inclusive = false }
                         }
                     },
-                    onOpenUser = { userId -> navController.navigate(Routes.blogHome(userId)) },
-                    onOpenTodos = { navController.navigate(Routes.TODOS) }
+                    onOpenUser = { userId -> navController.navigate(Routes.blogHome(userId)) }
                 )
             }
 
@@ -851,3 +860,6 @@ fun MainScaffold(
         }
     }
 }
+
+/** 找回密码成功后，经 SavedStateHandle 把手机号带回登录页 */
+private const val RESET_PHONE_KEY = "reset_phone"

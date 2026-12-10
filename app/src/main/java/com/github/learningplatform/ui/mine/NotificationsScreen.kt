@@ -51,7 +51,6 @@ fun NotificationsScreen(
     onOpenArticle: (Long, Long?) -> Unit,
     onOpenVideo: (Long, Long?) -> Unit,
     onOpenUser: (Long) -> Unit,
-    onOpenTodos: () -> Unit,
     viewModel: NotificationsViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()

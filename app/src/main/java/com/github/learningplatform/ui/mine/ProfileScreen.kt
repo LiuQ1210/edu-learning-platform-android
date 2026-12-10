@@ -67,9 +67,7 @@ fun ProfileScreen(
     onOpenHistory: () -> Unit,
     onOpenFavorites: () -> Unit,
     onOpenLikes: () -> Unit,
-    onOpenDownloads: () -> Unit,
     onOpenNotes: () -> Unit,
-    onOpenTodos: () -> Unit,
     onOpenSettings: () -> Unit,
     onLoggedOut: () -> Unit,
     viewModel: ProfileViewModel = hiltViewModel()
