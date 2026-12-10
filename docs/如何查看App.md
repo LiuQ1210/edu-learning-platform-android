@@ -23,34 +23,26 @@ adb install -r -t app\build\outputs\apk\debug\app-debug.apk
 adb shell am start -n com.github.learningplatform/.MainActivity
 ```
 
-**登录**：应用已接真实后端（默认 `http://127.0.0.1:80/`，模拟器需先做 `adb reverse tcp:80 tcp:80`），
+**登录**：应用已接局域网测试服（默认 `http://192.168.100.3:1000/`，手机/模拟器与后端在同一局域网即可直接访问，不需要 `adb reverse`），
 请使用后端已注册的账号登录。后端未启动时，登录页会直接提示网络错误。
 
 ---
 
-## 二、本地样例数据的范围
+## 二、本地样例数据
 
-客户端已移除全局「UI 预览模式」开关和 `data\demo\Preview.kt`：已接后端的模块
-（登录注册、分类、课程列表/详情、文章列表/详情、评论、个人资料、收藏/点赞/观看历史、
-笔记、课程评分、签到积分）全部走真实接口，不再有本地短路分支。
+客户端已移除全局「UI 预览模式」开关、`data\demo\Preview.kt` 与 `data\demo\DemoData.kt`。
+列表、详情等内容只渲染后端返回的数据；接口没有数据时展示空态，不再用本地样例兜底。
 
-仍使用本地占位数据（后端还没有对应接口）的只有：
+- 搜索热词：`/api/v1/search/hot-words` 返回空数组时，搜索页展示「暂无热门搜索」。
+- 待办、下载记录：后端没有可用接口，页面与路由已随本地样例一并删除，不再提供假入口。
+- 积分商城：商品只来自 `GET /api/v1/shop/product/list`；客户端不再内置奖品。
 
-- 他人博客主页（`/user/blog-home`）
-- 我的课程 / 加入退出课程 / 下载记录
-- 待办（`/api/v1/todos`）
-- 文章标签、搜索热词、广告位、APP 配置
-- 学习数据统计页（纯占位）
+后端地址
 
-占位数据集中在 `app\src\main\java\com\github\learningplatform\data\demo\DemoData.kt`。
-某个功能接上后端后，请直接删掉 `DemoData` 里对应的条目，不要再保留双份数据。
-
-### 后端地址
-
-默认是 `http://127.0.0.1:80/`。换地址时不用改代码：
+默认是 `http://192.168.100.3:1000/`。换地址时不用改代码：
 
 ```powershell
-.\gradlew.bat :app:assembleDebug -PbaseUrl=http://192.168.1.10:80/
+.\gradlew.bat :app:assembleDebug -PbaseUrl=http://192.168.100.3:1000/
 ```
 
 `baseUrl` 必须以 `/` 结尾（脚本会自动补齐）。
@@ -97,11 +89,10 @@ Set-Location 'D:\Android\edu-learning-platform-android-main'
 | 我的收藏 | 完成（文章/视频筛选） |
 | 观看历史 | 完成（进度、清空） |
 | 笔记本 / 笔记详情 | 完成（搜索、编辑、删除） |
-| 待办 | 完成（优先级、截止时间、完成切换、新建/删除） |
 | 签到（4 种类型） | 完成（正常/位置/手势/拍照） |
 | 签到记录 | 完成 |
 | 设置 / 修改密码 | 完成 |
-| 我的点赞 / 我的下载 | 接口已封装，页面未做（入口未开） |
+| 我的点赞 | 完成（课程/视频/文章筛选、分页） |
 | 从内容详情页新建笔记 | **未做**（接口 10.2 要求 sourceId 必填且必须命中真实内容，笔记入口需挂在文章/视频下） |
 
 ---
@@ -210,4 +201,4 @@ Get-Process -Name 'qemu-system-x86_64','emulator' -ErrorAction SilentlyContinue 
 > 播放地址一律由后端下发，客户端不再内置测试流：课程走 `GET /api/v1/course/{id}`
 > 里的 `chapters[].videos[].videoUrl`，短视频走 `/api/v1/video/list` 的 `videoUrl`。
 > 播放不了时先在设备里确认真实地址可达（`adb shell am start -a android.intent.action.VIEW -d <url>`），
-> 再确认 `adb reverse tcp:80 tcp:80` 仍然生效 —— 后端换地址或源文件下线都会表现为「黑屏 + 00:00」。
+> 再确认设备与 `192.168.100.3:1000` 在同一局域网且后端正常 —— 后端换地址或源文件下线都会表现为「黑屏 + 00:00」。
