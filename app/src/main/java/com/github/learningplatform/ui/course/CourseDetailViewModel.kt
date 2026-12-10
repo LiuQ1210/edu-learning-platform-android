@@ -46,6 +46,13 @@ data class CourseDetailUiState(
     val purchasing: Boolean = false,
     /** 加入购物车提交中 */
     val cartAdding: Boolean = false,
+    /**
+     * 该课程是否已在购物车。
+     *
+     * 课程详情接口不返回加购态，只能进页面时回读 `cart/list` 判断；
+     * 加购成功后本地同步置 true，底部按钮随之变成「去结算」。
+     */
+    val inCart: Boolean = false,
     /** 退出（免费）课程提交中 */
     val quitting: Boolean = false,
     /** 发布者（后端公开资料 + 课程数），加载失败为 null，UI 回退 authorName */
@@ -129,15 +136,57 @@ class CourseDetailViewModel @Inject constructor(
                     isLiked = likedIds.contains(id),
                     isFavorited = favIds.contains(id),
                     myUserId = myUid,
-                    publisher = publisher
+                    publisher = publisher,
+                    // 先按「未加购」渲染，购物车回读结果到了再纠正：
+                    // 不让 cart/list 的耗时（或失败）拖住整页 Loading
+                    inCart = false
                 )
                 // 评论列表
                 loadComments()
+                // 详情接口不带加购态：回读购物车判断这门付费课是否已经加购，
+                // 避免「加购后再次进详情仍显示加入购物车」
+                refreshCartState()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
                 _uiState.value = _uiState.value.copy(isLoading = false, error = e.readableMessage())
             }
+        }
+    }
+
+    /**
+     * 回读「这门课在不在购物车」。
+     *
+     * 查询失败（未登录 / 网络抖动 / 购物车接口异常）返回 null，由调用方保留旧状态：
+     * 失败不等于没加购，不能把「去结算」误降级回「加入购物车」。
+     *
+     * 不能只用本地 `userId` 判断登录态：用户不勾「记住我」时 token 只在内存，
+     * DataStore 里没有 userId（myUserId 恒为 0），但那依然是登录状态。
+     * 未登录时这里会拿到 401 并返回 null，状态保持「未加购」。
+     */
+    private suspend fun queryInCart(id: Long): Boolean? =
+        try {
+            courseRepository.getCourseCart().items.any { it.courseId == id }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            null
+        }
+
+    /**
+     * 回到详情页时回读加购态。
+     *
+     * 用户可能刚在购物车页把课移除或结算掉，返回后按钮要恢复成「加入购物车」；
+     * 只改 inCart，不触发整页 Loading。
+     */
+    fun refreshCartState() {
+        val detail = _uiState.value.detail ?: return
+        if (detail.isJoined || coursePriceOf(detail) == null) return
+        viewModelScope.launch {
+            val inCart = queryInCart(detail.courseId) ?: return@launch
+            // 请求期间可能已经切到另一门课，旧结果不能写到新详情上
+            if (_uiState.value.detail?.courseId != detail.courseId) return@launch
+            _uiState.value = _uiState.value.copy(inCart = inCart)
         }
     }
 
@@ -188,6 +237,8 @@ class CourseDetailViewModel @Inject constructor(
                         ?.comment ?: _uiState.value.myRatingContent,
                     isFavorited = _uiState.value.isFavorited
                 )
+                // 下拉刷新时加购态也回源：可能在购物车页移除/结算过
+                refreshCartState()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -286,6 +337,8 @@ class CourseDetailViewModel @Inject constructor(
                 courseRepository.addCourseToCart(courseId)
                 _uiState.value = _uiState.value.copy(
                     cartAdding = false,
+                    // 本地同步加购态：即使不去购物车，返回本页也显示「去结算」
+                    inCart = true,
                     message = "已加入购物车"
                 )
                 onAdded()

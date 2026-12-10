@@ -149,12 +149,15 @@ class HomeViewModel @Inject constructor(
         selectPath(listOf(level1, categoryId))
     }
 
-    /** 点三级分类：按三级叶子筛选 */
-    fun selectLevel3(categoryId: Long) {
-        val path = _uiState.value.selectedPath
-        val level1 = path.getOrNull(0) ?: return
-        val level2 = path.getOrNull(1) ?: return
-        selectPath(listOf(level1, level2, categoryId))
+    /**
+     * 点三级叶子：一次性写入 [一级, 二级, 三级]。
+     *
+     * 下拉面板里点小胶囊时，二级和三级是同时确定的；如果用
+     * selectLevel2 → selectLevel3 两步走，会先按二级发起一轮课程/轮播请求，
+     * 紧接着再被三级覆盖，白打一轮且列表会闪一下。
+     */
+    fun selectLeaf(level1Id: Long, level2Id: Long, level3Id: Long) {
+        selectPath(listOf(level1Id, level2Id, level3Id))
     }
 
     private fun selectPath(path: List<Long>) {

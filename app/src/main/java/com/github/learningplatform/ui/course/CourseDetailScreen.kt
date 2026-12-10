@@ -7,7 +7,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -53,19 +51,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.gestures.detectDragGestures
-import kotlin.math.roundToInt
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.Lifecycle
@@ -74,7 +65,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.github.learningplatform.data.remote.dto.CourseChapterDto
 import com.github.learningplatform.data.remote.dto.CourseLessonDto
 import com.github.learningplatform.domain.model.CoursePublisher
-import com.github.learningplatform.ui.axing.AxingFloatingEntry
+import com.github.learningplatform.ui.axing.AxingCourseEntryCard
 import com.github.learningplatform.ui.common.Avatar
 import com.github.learningplatform.ui.common.EmptyState
 import com.github.learningplatform.ui.common.ErrorState
@@ -135,7 +126,13 @@ fun CourseDetailScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                if (resumedOnce) viewModel.refreshPublisher() else resumedOnce = true
+                if (resumedOnce) {
+                    viewModel.refreshPublisher()
+                    // 从购物车返回：刚移除/刚结算的课要把「去结算」恢复成「加入购物车」
+                    viewModel.refreshCartState()
+                } else {
+                    resumedOnce = true
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -184,7 +181,9 @@ fun CourseDetailScreen(
                     playable = d.chapters.any { it.lessons.isNotEmpty() } || d.lessons.isNotEmpty(),
                     busy = uiState.purchasing || uiState.joining,
                     cartBusy = uiState.cartAdding,
+                    inCart = uiState.inCart,
                     onJoin = { if (free) viewModel.purchase() else viewModel.addToCart(onOpenCart) },
+                    onOpenCart = onOpenCart,
                     onQuit = { quitPrompt = true },
                     onPlay = {
                         onOpenPlayer(
@@ -216,14 +215,10 @@ fun CourseDetailScreen(
                 val lockedAll = uiState.isLocked(detail)
                 // 【任务④：下拉强制回源】内容外层包 Material3 下拉刷新手势：
                 // 下拉触发 viewModel.refresh()（forceRefresh=true，跳过缓存直接回源并覆盖缓存）。
-                // 外层 Box 只为承载可拖拽的阿星浮标，列表本身仍由 PullToRefreshBox 包裹。
-                Box(modifier = m) {
                 PullToRefreshBox(
                     isRefreshing = uiState.isRefreshing,
                     onRefresh = viewModel::refresh,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(pageGradientBrush(strong = true))
+                    modifier = m
                 ) {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
@@ -284,6 +279,15 @@ fun CourseDetailScreen(
                         )
                     }
 
+                    // AI 阿星固定入口：放在课程标题信息下方，不再用可拖拽的悬浮球。
+                    // 点击带上课程 id / 标题，进入助手后直接以这门课为上下文。
+                    item(key = "axing-entry") {
+                        AxingCourseEntryCard(
+                            onClick = { onOpenAxing(courseId, detail.title) },
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                        )
+                    }
+
                     // 发布者：后端 publicProfile（昵称/头像/简介/粉丝）+ 已发布课程数；点击进个人主页
                     item(key = "publisher-${detail.authorId}") {
                         PublisherSection(
@@ -340,11 +344,6 @@ fun CourseDetailScreen(
                     }
                     }
                 }
-                // 小号阿星浮标：可拖到页面任意位置，点击带课程上下文进助手
-                DraggableAxingEntry(
-                    onClick = { onOpenAxing(courseId, detail.title) }
-                )
-                }
             }
         }
     }
@@ -355,14 +354,16 @@ fun CourseDetailScreen(
             CoursePurchaseDialog(
                 courseTitle = detail.title,
                 price = coursePriceOf(detail),
+                inCart = uiState.inCart,
                 onDismiss = { purchasePrompt = false },
                 onBuy = {
                     // 关掉弹窗，结果用 snackbar 反馈（成功 / 后端错误）
                     purchasePrompt = false
-                    if (coursePriceOf(detail) == null) {
-                        viewModel.purchase()
-                    } else {
-                        viewModel.addToCart(onOpenCart)
+                    when {
+                        coursePriceOf(detail) == null -> viewModel.purchase()
+                        // 已在购物车：不重复加购，直接去结算
+                        uiState.inCart -> onOpenCart()
+                        else -> viewModel.addToCart(onOpenCart)
                     }
                 }
             )
@@ -645,59 +646,6 @@ private fun LessonRow(
 }
 
 /**
- * 详情页的小号阿星浮标：可拖拽到页面任意位置。
- *
- * 初始锚定右下角（与首页一致），拖动时以负向偏移移动并夹在容器内，
- * 位置只存在本页的 remember 里，离开详情页后回到默认位置。
- */
-/** 详情页阿星浮标的最近位置（相对默认右下角），离开页面再回来仍保持 */
-private var axingFloatingOffset: IntOffset? = null
-
-@Composable
-private fun DraggableAxingEntry(onClick: () -> Unit) {
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val density = LocalDensity.current
-        val endPadding = with(density) { 16.dp.roundToPx() }
-        val bottomPadding = with(density) { 24.dp.roundToPx() }
-        val safeMargin = with(density) { 8.dp.roundToPx() }
-        val fallbackW = with(density) { 56.dp.roundToPx() }
-        val fallbackH = with(density) { 66.dp.roundToPx() }
-        var entrySize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
-        var dragX by remember { mutableStateOf(axingFloatingOffset?.x ?: 0) }
-        var dragY by remember { mutableStateOf(axingFloatingOffset?.y ?: 0) }
-        val dragOffset = IntOffset(dragX, dragY)
-        val entryW = entrySize.width.takeIf { it > 0 } ?: fallbackW
-        val entryH = entrySize.height.takeIf { it > 0 } ?: fallbackH
-        // 允许向左/向上拖到贴边为止
-        val minX = -(constraints.maxWidth - entryW - endPadding - safeMargin)
-        val minY = -(constraints.maxHeight - entryH - bottomPadding - safeMargin)
-        // 页面重建（如从阿星返回）后恢复并夹紧到当前可用范围
-        LaunchedEffect(minX, minY) {
-            dragX = dragX.coerceIn(minX, 0)
-            dragY = dragY.coerceIn(minY, 0)
-            axingFloatingOffset = IntOffset(dragX, dragY)
-        }
-        AxingFloatingEntry(
-            onClick = onClick,
-            compact = true,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 16.dp, bottom = 24.dp)
-                .offset { dragOffset }
-                .onSizeChanged { entrySize = it }
-                .pointerInput(minX, minY) {
-                    detectDragGestures { change, dragAmount ->
-                        change.consume()
-                        dragX = (dragX + dragAmount.x.roundToInt()).coerceIn(minX, 0)
-                        dragY = (dragY + dragAmount.y.roundToInt()).coerceIn(minY, 0)
-                        axingFloatingOffset = IntOffset(dragX, dragY)
-                    }
-                }
-        )
-    }
-}
-
-/**
  * 发布者：头像 + 名称 + 粉丝/课程数 + 简介 + 关注按钮。
  *
  * 数据全部来自后端（publicProfile + 课程数 total）；[publisher] 为空说明公开资料
@@ -808,6 +756,8 @@ fun CoursePurchaseDialog(
     courseTitle: String,
     /** null = 免费课程 */
     price: Double?,
+    /** 付费课是否已在购物车：已加购时只引导去结算，不重复加购 */
+    inCart: Boolean = false,
     onDismiss: () -> Unit,
     onBuy: () -> Unit
 ) {
@@ -816,7 +766,11 @@ fun CoursePurchaseDialog(
         containerColor = MaterialTheme.colorScheme.surface,
         title = {
             Text(
-                text = if (price == null) "加入免费课程" else "加入购物车",
+                text = when {
+                    price == null -> "加入免费课程"
+                    inCart -> "已加入购物车"
+                    else -> "加入购物车"
+                },
                 fontWeight = FontWeight.SemiBold,
                 color = TextPrimary
             )
@@ -830,8 +784,11 @@ fun CoursePurchaseDialog(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = if (price == null) "免费课程，加入后即可解锁全部视频。"
-                    else "购买后解锁全部视频，可加入购物车与其他课程一起结算。",
+                    text = when {
+                        price == null -> "免费课程，加入后即可解锁全部视频。"
+                        inCart -> "这门课已在购物车中，去购物车即可与其他课程一起结算。"
+                        else -> "购买后解锁全部视频，可加入购物车与其他课程一起结算。"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
@@ -856,7 +813,11 @@ fun CoursePurchaseDialog(
         confirmButton = {
             TextButton(onClick = onBuy) {
                 Text(
-                    text = if (price == null) "免费加入" else "加入购物车",
+                    text = when {
+                        price == null -> "免费加入"
+                        inCart -> "去购物车结算"
+                        else -> "加入购物车"
+                    },
                     color = PreviewPink,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -1113,8 +1074,12 @@ private fun CourseBottomBar(
     busy: Boolean,
     /** 加入购物车提交中 */
     cartBusy: Boolean,
+    /** 付费课是否已在购物车：已加购时不再重复加购，按钮改为去结算 */
+    inCart: Boolean,
     /** 未加入：免费课直接加入；付费课加入购物车并跳转结算 */
     onJoin: () -> Unit,
+    /** 打开购物车（已加购时点按钮直达结算） */
+    onOpenCart: () -> Unit,
     /** 已加入的免费课可以退出 */
     onQuit: () -> Unit,
     onPlay: () -> Unit
@@ -1170,14 +1135,26 @@ private fun CourseBottomBar(
                     }
                 }
                 else -> {
-                    Button(
-                        onClick = onJoin,
-                        enabled = !busy && !cartBusy,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(50),
-                        colors = ButtonDefaults.buttonColors(containerColor = PreviewPink)
-                    ) {
-                        Text(if (busy || cartBusy) "处理中..." else "加入购物车")
+                    // 已加购：按钮直接去购物车结算，避免重复加购后看不出任何变化
+                    if (inCart) {
+                        Button(
+                            onClick = onOpenCart,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(containerColor = PreviewPink)
+                        ) {
+                            Text("已加入购物车 · 去结算")
+                        }
+                    } else {
+                        Button(
+                            onClick = onJoin,
+                            enabled = !busy && !cartBusy,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(containerColor = PreviewPink)
+                        ) {
+                            Text(if (busy || cartBusy) "处理中..." else "加入购物车")
+                        }
                     }
                 }
             }

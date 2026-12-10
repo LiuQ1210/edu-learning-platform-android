@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -18,12 +20,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,6 +40,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.DisposableEffect
@@ -44,6 +50,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalDensity
@@ -57,11 +64,11 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.learningplatform.data.remote.dto.BannerDto
+import com.github.learningplatform.data.remote.dto.CategoryNodeDto
 import com.github.learningplatform.data.remote.dto.CourseDto
 import com.github.learningplatform.data.ad.TakuAds
 import com.github.learningplatform.ui.ad.TakuNativeAdCard
 import com.github.learningplatform.ui.axing.AxingFloatingEntry
-import com.github.learningplatform.ui.common.CategoryTabs
 import com.github.learningplatform.ui.common.ErrorState
 import com.github.learningplatform.ui.common.LoadingState
 import com.github.learningplatform.ui.common.NetImage
@@ -72,8 +79,6 @@ import com.github.learningplatform.ui.theme.Divider
 import com.github.learningplatform.ui.theme.surfaceWashBrush
 import com.github.learningplatform.ui.theme.pageGradientBrush
 import com.github.learningplatform.ui.theme.Primary
-import com.github.learningplatform.ui.theme.Surface
-import com.github.learningplatform.ui.theme.TabHomeInk
 import com.github.learningplatform.ui.theme.TextHint
 import com.github.learningplatform.ui.theme.TextPrimary
 import com.github.learningplatform.ui.theme.TextSecondary
@@ -124,20 +129,17 @@ fun HomeScreen(
     ) {
         HomeTopBar(
             onOpenSearch = onOpenSearch,
-            onOpenMenu = onOpenAllCategories,
             onOpenNotifications = onOpenNotifications,
             onOpenCart = onOpenCart
         )
 
-        // 分类行始终占位：分类接口回来之前先渲染「全部 + 骨架胶囊」，
-        // 数据到了原位替换。之前是 categories 非空才渲染整行，导致首屏没有分类、
-        // 数据回来后整行插入，把下面的课程列表整体顶下去。
-        HomeCategoryBar(
+        // 分类选择：一级分类是下拉入口，展开后按二级分组展示三级叶子
+        HomeCategorySelector(
             uiState = uiState,
             onSelectAll = viewModel::selectAll,
             onSelectLevel1 = viewModel::selectLevel1,
             onSelectLevel2 = viewModel::selectLevel2,
-            onSelectLevel3 = viewModel::selectLevel3
+            onSelectLeaf = viewModel::selectLeaf
         )
 
         when {
@@ -169,56 +171,261 @@ fun HomeScreen(
 }
 
 /**
- * 首页分类栏：一级常驻；选中一级后展开二级，选中二级后展开三级。
- * 三级都参与筛选，后端按 categoryId 匹配整棵子树。
+ * 首页分类选择（对齐参考稿的下拉样式）：
+ *
+ *  - 一级分类横排：选中的一级是淡蓝描边胶囊 + 向上的箭头，其余是纯文字 + 向下箭头；
+ *  - 展开后是一块圆角面板，按二级分类分组：组名左侧一条蓝色竖线，
+ *    组内的三级分类做成浅灰圆角小胶囊；
+ *  - 点组名按二级筛选，点小胶囊按三级筛选，「全部」清空筛选并收起面板。
+ *
+ * 面板是纯前端状态（[panelOpen]），收起面板不会清掉已选分类。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun HomeCategoryBar(
+private fun HomeCategorySelector(
     uiState: HomeUiState,
     onSelectAll: () -> Unit,
     onSelectLevel1: (Long) -> Unit,
     onSelectLevel2: (Long) -> Unit,
-    onSelectLevel3: (Long) -> Unit
+    onSelectLeaf: (Long, Long, Long) -> Unit
 ) {
+    val selectedLevel1Id = uiState.selectedPath.getOrNull(0)
+    var panelOpen by rememberSaveable { mutableStateOf(selectedLevel1Id != null) }
+
+    // 外部切换分类（含「全部」）时同步面板开合：
+    // 选中一级自动展开；回到「全部」自动收起。用户手动收起时不改 selectedPath，因此不会被这里重新打开。
+    LaunchedEffect(selectedLevel1Id) {
+        panelOpen = selectedLevel1Id != null
+    }
+
+    val selectedLevel1 = uiState.categoryTree.firstOrNull { it.categoryId == selectedLevel1Id }
+
     Column(modifier = Modifier.padding(bottom = 4.dp)) {
-        CategoryTabs(
-            items = listOf(null to "全部") +
-                uiState.categoryTree.map { it.categoryId to it.categoryName },
-            selectedId = uiState.selectedPath.getOrNull(0),
-            onSelect = { id -> if (id == null) onSelectAll() else onSelectLevel1(id) },
-            // 用随主题切换的 TabHomeInk：浅色藏青、深色亮蓝，避免深色下深紫黑文字看不见
-            selectedColor = TabHomeInk,
-            placeholderCount = if (uiState.categoriesLoaded) 0 else 2
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            item(key = "category_all") {
+                CategoryTopItem(
+                    text = "全部",
+                    selected = selectedLevel1Id == null,
+                    showChevron = false,
+                    expanded = false,
+                    onClick = {
+                        panelOpen = false
+                        onSelectAll()
+                    }
+                )
+            }
+            items(uiState.categoryTree, key = { it.categoryId }) { category ->
+                val selected = selectedLevel1Id == category.categoryId
+                CategoryTopItem(
+                    text = category.categoryName,
+                    selected = selected,
+                    showChevron = category.children.isNotEmpty(),
+                    expanded = selected && panelOpen,
+                    onClick = {
+                        if (selected) {
+                            // 再点已选中的一级：只收起/展开面板，筛选保持不变
+                            panelOpen = !panelOpen
+                        } else {
+                            onSelectLevel1(category.categoryId)
+                            panelOpen = true
+                        }
+                    }
+                )
+            }
+            if (!uiState.categoriesLoaded) {
+                items(count = 2, key = { "category_placeholder_$it" }) { index ->
+                    Box(
+                        modifier = Modifier
+                            .width(if (index % 2 == 0) 62.dp else 78.dp)
+                            .height(32.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Divider)
+                    )
+                }
+            }
+        }
+
+        if (panelOpen && selectedLevel1 != null && selectedLevel1.children.isNotEmpty()) {
+            CategoryDropdownPanel(
+                level1 = selectedLevel1,
+                selectedPath = uiState.selectedPath,
+                onSelectLevel2 = onSelectLevel2,
+                onSelectLeaf = onSelectLeaf
+            )
+        }
+    }
+}
+
+/** 一级分类项：选中态是淡蓝胶囊，未选中只留文字；有子类的右侧带展开箭头 */
+@Composable
+private fun CategoryTopItem(
+    text: String,
+    selected: Boolean,
+    showChevron: Boolean,
+    expanded: Boolean,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(50)
+    Row(
+        modifier = Modifier
+            .clip(shape)
+            .then(
+                if (selected) {
+                    Modifier
+                        .background(Primary.copy(alpha = 0.07f))
+                        .border(1.dp, Primary.copy(alpha = 0.40f), shape)
+                } else {
+                    Modifier
+                }
+            )
+            .clickable(onClick = onClick)
+            .padding(
+                horizontal = if (selected) 14.dp else 8.dp,
+                vertical = 7.dp
+            ),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = text,
+            fontSize = 14.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) Primary else TextSecondary,
+            maxLines = 1
         )
-
-        if (uiState.level2Categories.isNotEmpty()) {
-            CategoryTabs(
-                items = uiState.level2Categories.map { it.categoryId to it.categoryName },
-                selectedId = uiState.selectedPath.getOrNull(1),
-                onSelect = { id -> id?.let(onSelectLevel2) },
-                modifier = Modifier.padding(start = 12.dp, top = 2.dp),
-                selectedColor = TabHomeInk,
-                compact = true
+        if (showChevron) {
+            Spacer(Modifier.width(3.dp))
+            Icon(
+                imageVector = NavIcons.ChevronDown,
+                contentDescription = if (expanded) "收起" else "展开",
+                tint = if (selected) Primary else TextHint,
+                modifier = Modifier
+                    .size(14.dp)
+                    .rotate(if (expanded) 180f else 0f)
             )
         }
+    }
+}
 
-        if (uiState.level3Categories.isNotEmpty()) {
-            CategoryTabs(
-                items = uiState.level3Categories.map { it.categoryId to it.categoryName },
-                selectedId = uiState.selectedPath.getOrNull(2),
-                onSelect = { id -> id?.let(onSelectLevel3) },
-                modifier = Modifier.padding(start = 24.dp, top = 2.dp),
-                selectedColor = TabHomeInk,
-                compact = true
-            )
+/**
+ * 下拉面板：一级分类下所有二级分组一次性铺开。
+ *
+ * 分类树启动时已经整棵拉回（4.1），所以这里不需要再按二级/三级发请求；
+ * 面板超过 360dp 时内部滚动，避免把首屏课程挤没。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CategoryDropdownPanel(
+    level1: CategoryNodeDto,
+    selectedPath: List<Long>,
+    onSelectLevel2: (Long) -> Unit,
+    onSelectLeaf: (Long, Long, Long) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 12.dp, end = 12.dp, top = 6.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, Divider, RoundedCornerShape(16.dp))
+            .heightIn(max = 360.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 14.dp, vertical = 4.dp)
+    ) {
+        level1.children.forEach { level2 ->
+            val groupSelected = selectedPath.size == 2 &&
+                selectedPath.getOrNull(1) == level2.categoryId
+            Column(
+                modifier = Modifier.padding(top = 12.dp, bottom = 2.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { onSelectLevel2(level2.categoryId) }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // 组名前的蓝色竖线：参考稿里每个二级分组都有这一笔
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(Primary)
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        text = level2.categoryName,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (groupSelected) Primary else TextPrimary
+                    )
+                }
+
+                if (level2.children.isNotEmpty()) {
+                    FlowRow(
+                        modifier = Modifier.padding(start = 10.dp, top = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        level2.children.forEach { leaf ->
+                            val leafSelected = selectedPath.getOrNull(1) == level2.categoryId &&
+                                selectedPath.getOrNull(2) == leaf.categoryId
+                            CategoryLeafChip(
+                                text = leaf.categoryName,
+                                selected = leafSelected,
+                                onClick = {
+                                    onSelectLeaf(level1.categoryId, level2.categoryId, leaf.categoryId)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
         }
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+/** 三级分类小胶囊：浅灰底、圆角；选中后变淡蓝底 + 蓝字 */
+@Composable
+private fun CategoryLeafChip(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        modifier = Modifier
+            .clip(shape)
+            .background(
+                if (selected) Primary.copy(alpha = 0.10f)
+                else MaterialTheme.colorScheme.surfaceVariant
+            )
+            .then(
+                if (selected) Modifier.border(1.dp, Primary.copy(alpha = 0.45f), shape)
+                else Modifier
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 7.dp)
+    ) {
+        Text(
+            text = text,
+            fontSize = 13.sp,
+            color = if (selected) Primary else TextSecondary,
+            maxLines = 1
+        )
     }
 }
 
 @Composable
 private fun HomeTopBar(
     onOpenSearch: () -> Unit,
-    onOpenMenu: () -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenCart: () -> Unit
 ) {
@@ -228,8 +435,9 @@ private fun HomeTopBar(
             .padding(start = 4.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        IconButton(onClick = onOpenMenu) {
-            Icon(NavIcons.Menu, contentDescription = "菜单", tint = TextPrimary)
+        // 通知放最左：原来的分类菜单按钮已移除，左上角保留一个高频入口
+        IconButton(onClick = onOpenNotifications) {
+            Icon(NavIcons.Notifications, contentDescription = "通知", tint = TextPrimary)
         }
 
         Row(
@@ -257,9 +465,6 @@ private fun HomeTopBar(
             )
         }
 
-        IconButton(onClick = onOpenNotifications) {
-            Icon(NavIcons.Notifications, contentDescription = "通知", tint = TextPrimary)
-        }
         IconButton(onClick = onOpenCart) {
             Icon(NavIcons.CartOutline, contentDescription = "购物车", tint = TextPrimary)
         }

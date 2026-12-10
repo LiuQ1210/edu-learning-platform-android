@@ -14,7 +14,6 @@ import com.github.learningplatform.data.local.CacheKeys
 import com.github.learningplatform.data.local.CacheStore
 import com.github.learningplatform.data.local.CacheTtl
 import com.github.learningplatform.data.local.cachedObject
-import com.github.learningplatform.data.demo.DemoData
 import com.github.learningplatform.data.remote.CourseApi
 import com.github.learningplatform.data.remote.dto.CourseChapterDto
 import com.github.learningplatform.data.remote.dto.CourseDetailDto
@@ -542,16 +541,6 @@ class CourseRepository @Inject constructor(
             watermarkText = "",
             duration = target.duration
         )
-    }
-
-    /** 课程评分提交（后端暂未提供，返回假结果） */
-    suspend fun rateCourse(courseId: Long, score: Double): com.github.learningplatform.data.remote.dto.RatingResultDto {
-        return DemoData.rateResult(score)
-    }
-
-    /** 课程评分列表（后端暂未提供，返回假数据） */
-    suspend fun getRatings(courseId: Long, pageNum: Int = 1, pageSize: Int = 20): PageData<com.github.learningplatform.data.remote.dto.RatingDto> {
-        return DemoData.ratings(courseId)
     }
 
     private companion object {
