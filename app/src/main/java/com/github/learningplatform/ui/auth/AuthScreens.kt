@@ -1,4 +1,4 @@
-﻿package com.github.learningplatform.ui.auth
+package com.github.learningplatform.ui.auth
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -67,6 +67,10 @@ import com.github.learningplatform.ui.theme.TextSecondary
 fun LoginScreen(
     onLoginSuccess: () -> Unit,
     onNavigateToRegister: () -> Unit,
+    onNavigateToForgotPassword: () -> Unit,
+    /** 找回密码成功返回时带回的手机号，用于回填并提示 */
+    resetPhone: String? = null,
+    onResetPhoneHandled: () -> Unit = {},
     viewModel: LoginViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -75,6 +79,13 @@ fun LoginScreen(
 
     LaunchedEffect(uiState.loginSuccess) {
         if (uiState.loginSuccess) onLoginSuccess()
+    }
+
+    LaunchedEffect(resetPhone) {
+        if (!resetPhone.isNullOrBlank()) {
+            viewModel.applyResetResult(resetPhone)
+            onResetPhoneHandled()
+        }
     }
 
     AuthScaffold {
@@ -135,7 +146,7 @@ fun LoginScreen(
                 text = "忘记密码",
                 style = MaterialTheme.typography.bodySmall,
                 color = Primary,
-                modifier = Modifier.clickable { viewModel.notifyForgotPassword() }
+                modifier = Modifier.clickable(onClick = onNavigateToForgotPassword)
             )
         }
 
@@ -181,6 +192,15 @@ fun LoginScreen(
             Text(
                 text = uiState.error.orEmpty(),
                 color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+
+        if (uiState.notice != null) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = uiState.notice.orEmpty(),
+                color = Primary,
                 style = MaterialTheme.typography.bodySmall
             )
         }
@@ -340,7 +360,9 @@ internal fun AuthField(
     keyboardType: androidx.compose.ui.text.input.KeyboardType =
         androidx.compose.ui.text.input.KeyboardType.Text,
     isError: Boolean = false,
-    errorMessage: String = ""
+    errorMessage: String = "",
+    /** 输入框右侧附加内容，如找回密码页的「获取验证码」 */
+    trailing: (@Composable () -> Unit)? = null
 ) {
     var visible by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
 
@@ -384,6 +406,9 @@ internal fun AuthField(
                     inner()
                 }
             )
+            if (trailing != null) {
+                trailing()
+            }
             if (isPassword) {
                 IconButton(onClick = { visible = !visible }, modifier = Modifier.size(24.dp)) {
                     Icon(

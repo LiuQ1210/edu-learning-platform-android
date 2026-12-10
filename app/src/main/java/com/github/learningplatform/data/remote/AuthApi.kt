@@ -49,6 +49,32 @@ interface AuthApi {
     suspend fun logout(): Response<AjaxResultDto>
 
     /**
+     * 忘记密码：申请 6 位验证码（匿名，对齐 ApiV1PasswordForgotController）。
+     *
+     * 无论手机号是否注册都返回同样的成功文案（防枚举）；
+     * 联调开关 `PASSWORD_RESET_DEV_RETURN_CODE=true` 时响应额外带 `devCode`。
+     */
+    @FormUrlEncoded
+    @POST("api/v1/password/forgot/code")
+    suspend fun sendForgotPasswordCode(
+        @Field("phone") phone: String
+    ): Response<JsonObject>
+
+    /**
+     * 忘记密码：手机号 + 验证码 + 新密码重置（匿名）。
+     *
+     * 成功后后端会**吊销该账号全部 API Token**，客户端需要回登录页用新密码重新登录。
+     */
+    @FormUrlEncoded
+    @POST("api/v1/password/forgot/reset")
+    suspend fun resetPassword(
+        @Field("phone") phone: String,
+        @Field("code") code: String,
+        @Field("newPassword") newPassword: String,
+        @Field("confirmPassword") confirmPassword: String
+    ): Response<JsonObject>
+
+    /**
      * 修改当前用户密码（后端 v1 新增，对齐 ApiV1UserPasswordController）。
      *
      * 表单字段：oldPassword / newPassword / confirmPassword。

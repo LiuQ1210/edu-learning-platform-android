@@ -3,7 +3,10 @@ package com.github.learningplatform.data.repository
 import android.util.Base64
 import com.github.learningplatform.core.network.ApiException
 import com.github.learningplatform.core.network.AuthInterceptor
+import com.github.learningplatform.core.network.int
 import com.github.learningplatform.core.network.okBody
+import com.github.learningplatform.core.network.payload
+import com.github.learningplatform.core.network.str
 import com.github.learningplatform.data.local.TaskCenterStore
 import com.github.learningplatform.data.local.UserPreferences
 import com.github.learningplatform.data.remote.AuthApi
@@ -48,7 +51,10 @@ class AuthRepository @Inject constructor(
         val body = resp.body() ?: throw ApiException(-1, "响应体为空")
         if (body.code != 0) throw ApiException(body.code, body.msg.ifBlank { "登录失败" })
 
-        val token = body.token.orEmpty()
+        val token = body.token.orEmpty().trim()
+        // code=0 但没有 token 时不能继续：否则 UI 会进入主界面，
+        // 而所有鉴权接口都没带 Authorization，个人主页会直接显示 401。
+        if (token.isBlank()) throw ApiException(-1, "登录响应缺少 token，请稍后重试")
         val userId = body.userId?.toString().orEmpty()
         val userName = body.userName.orEmpty().ifBlank { phone }
         val phoneNumber = body.phonenumber.orEmpty().ifBlank { phone }
@@ -98,6 +104,43 @@ class AuthRepository @Inject constructor(
     }
 
     /**
+     * 忘记密码：申请 6 位验证码。
+     *
+     * 后端对「手机号未注册 / 已停用」也返回同样的成功文案，这里不做额外判断；
+     * 联调开关打开时响应里的 `devCode` 会原样带回，方便没接短信时自测。
+     */
+    suspend fun sendForgotPasswordCode(phone: String): ForgotPasswordCodeResult {
+        val body = authApi.sendForgotPasswordCode(phone).okBody()
+        // 兼容后端两种返回风格：字段平铺在顶层，或包在 data 下
+        val payload = body.payload()
+        return ForgotPasswordCodeResult(
+            expireIn = payload.int("expireIn", 600),
+            devCode = payload.str("devCode").ifBlank { body.str("devCode") }.ifBlank { null }
+        )
+    }
+
+    /**
+     * 忘记密码：验证码 + 新密码重置。
+     *
+     * 后端成功后已吊销该账号全部 Token（含其它设备），本地登录态必须一并清掉，
+     * 否则残留 token 会让 UI 误以为仍处于登录状态。手机号保留，便于回登录页回填。
+     */
+    suspend fun resetPassword(
+        phone: String,
+        code: String,
+        newPassword: String,
+        confirmPassword: String
+    ) {
+        authApi.resetPassword(phone, code, newPassword, confirmPassword).okBody()
+        // 等价于一次强制下线：清本地凭证、收货地址、兑换记录与任务中心进度，
+        // 保留主题 / 协议同意 / 最近手机号（回登录页回填）
+        authInterceptor.clearToken()
+        userPreferences.clearOnLogout()
+        taskCenterStore.clear()
+        userPreferences.saveLastPhone(phone)
+    }
+
+    /**
      * 修改密码（后端 v1 新增）。
      *
      * 后端改密成功后会在同一事务里吊销该账号**全部 Token**（含当前设备），
@@ -116,3 +159,14 @@ class AuthRepository @Inject constructor(
         }
     }
 }
+
+/**
+ * 忘记密码验证码申请结果。
+ *
+ * @param expireIn 验证码有效期（秒），后端返回 `expireIn`
+ * @param devCode  联调验证码，仅后端 `PASSWORD_RESET_DEV_RETURN_CODE=true` 时非空
+ */
+data class ForgotPasswordCodeResult(
+    val expireIn: Int,
+    val devCode: String? = null
+)
