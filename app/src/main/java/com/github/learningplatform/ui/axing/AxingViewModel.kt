@@ -57,6 +57,10 @@ data class AxingUiState(
     val courses: List<AxingCourse> = emptyList(),
     val coursesLoading: Boolean = false,
     val coursesError: String? = null,
+    /** 后端课程总数：课程选择弹层支持分批加载，保证所有课程都能选到 */
+    val coursesTotal: Int = 0,
+    /** 课程列表已加载到第几页（后端从 1 开始） */
+    val coursesPage: Int = 0,
     val showDrawer: Boolean = false,
     val sessions: List<AxingHistoryItem> = emptyList(),
     val sessionsLoading: Boolean = false,
@@ -145,8 +149,21 @@ class AxingViewModel @Inject constructor(
         update { it.copy(input = value) }
     }
 
+    /**
+     * 选择能力。课程摘要 / 课程问答依赖课程上下文：
+     * 点中后弹出课程列表，列表默认高亮进入时带过来的那门课；
+     * 已选中时再点一次是「重新选课」，取消选中走胶囊上的 ×。
+     */
     fun selectCapability(capability: AxingCapability) {
-        update { it.copy(capability = if (it.capability == capability) null else capability) }
+        val current = _state.value.capability
+        when {
+            current != capability -> {
+                update { it.copy(capability = capability) }
+                if (capability.needsCourse) openCoursePicker()
+            }
+            capability.needsCourse -> openCoursePicker()
+            else -> update { it.copy(capability = null) }
+        }
     }
 
     fun clearCapability() {
@@ -189,20 +206,43 @@ class AxingViewModel @Inject constructor(
         update { it.copy(showCoursePicker = false) }
     }
 
-    fun retryCourses() = loadCourses()
+    fun retryCourses() {
+        val current = _state.value
+        if (current.courses.isEmpty()) {
+            update { it.copy(coursesTotal = 0, coursesPage = 0) }
+            loadCourses()
+        } else {
+            loadCourses(page = current.coursesPage + 1)
+        }
+    }
 
-    private fun loadCourses() {
+    /** 课程选择弹层滚到底时继续加载，直到拿到后端全部课程 */
+    fun loadMoreCourses() {
+        val current = _state.value
+        if (current.coursesLoading || current.courses.size >= current.coursesTotal) return
+        loadCourses(page = current.coursesPage + 1)
+    }
+
+    private fun loadCourses(page: Int = 1) {
         if (_state.value.coursesLoading) return
         update { it.copy(coursesLoading = true, coursesError = null) }
         viewModelScope.launch {
             try {
-                val page = courseRepository.getCourses(pageNum = 1, pageSize = 20)
+                val result = courseRepository.getCourses(pageNum = page, pageSize = COURSE_PAGE_SIZE)
+                val mapped = result.list.map { course ->
+                    AxingCourse(course.courseId, course.courseName, course.categoryName)
+                }
                 update {
+                    val merged = if (page <= 1) {
+                        mapped
+                    } else {
+                        (it.courses + mapped).distinctBy { course -> course.id }
+                    }
                     it.copy(
                         coursesLoading = false,
-                        courses = page.list.map { course ->
-                            AxingCourse(course.courseId, course.courseName, course.categoryName)
-                        }
+                        courses = merged,
+                        coursesTotal = result.total.toInt(),
+                        coursesPage = page
                     )
                 }
             } catch (e: CancellationException) {
@@ -215,6 +255,11 @@ class AxingViewModel @Inject constructor(
 
     fun selectCourse(course: AxingCourse) {
         update { it.copy(course = course, showCoursePicker = false) }
+    }
+
+    /** 清掉课程上下文：之后按自由问答（或视频 / 数据等能力）处理 */
+    fun clearCourse() {
+        update { it.copy(course = null) }
     }
 
     /** 追加待发送图片：去重、最多 3 张（后端 `/agent/chat` 同一上限） */
@@ -1722,6 +1767,9 @@ class AxingViewModel @Inject constructor(
 
         /** 会话列表一页 20 条（后端 pageSize 上限 50） */
         const val SESSION_PAGE_SIZE = 20
+
+        /** 课程选择弹层一页 30 门，滑到底再取下一页（后端 pageSize 上限 100） */
+        const val COURSE_PAGE_SIZE = 30
 
         /** 表格消息后端只存前 20 行 */
         const val TABLE_PREVIEW_ROWS = 20

@@ -7,11 +7,9 @@ import com.github.learningplatform.core.network.okBody
 import com.github.learningplatform.core.network.okTable
 import com.github.learningplatform.core.network.payload
 import com.github.learningplatform.core.network.str
-import com.github.learningplatform.data.demo.DemoData
 import com.github.learningplatform.data.remote.ApiTargetType
 import com.github.learningplatform.data.remote.UserApi
 import com.github.learningplatform.data.remote.dto.BlogHomeDto
-import com.github.learningplatform.data.remote.dto.DownloadRecordDto
 import com.github.learningplatform.data.remote.dto.MyCourseDto
 import com.github.learningplatform.data.remote.dto.PageData
 import com.github.learningplatform.data.remote.dto.UpdateProfileRequest
@@ -26,8 +24,8 @@ import javax.inject.Singleton
 /**
  * 用户中心仓库。
  *
- * 已与后端对齐：个人资料（读/写）、我的收藏、我的点赞、观看历史（列表/清空）。
- * 后端尚未提供、继续用本地样例渲染：我的课程 / 加入退出课程 / 下载记录 / 他人博客主页。
+ * 已与后端对齐：个人资料（读/写）、我的收藏、我的点赞、观看历史（列表/清空）、
+ * 我的课程、他人博客主页。退出课程后端没有对应接口，明确报错而不是假装成功。
  */
 @Singleton
 class UserRepository @Inject constructor(
@@ -266,18 +264,5 @@ class UserRepository @Inject constructor(
     /** 删除单条观看历史 */
     suspend fun removeViewHistory(historyId: Long) {
         try { userApi.removeViewHistory(historyId).okBody() } catch (_: Exception) { }
-    }
-
-    /** 下载记录：后端未提供，使用本地样例 */
-    suspend fun getDownloadRecords(
-        pageNum: Int = 1,
-        pageSize: Int = 20,
-        resourceType: Int? = null
-    ): PageData<DownloadRecordDto> {
-        val filtered = if (resourceType == null) DemoData.downloads
-        else DemoData.downloads.copy(
-            list = DemoData.downloads.list.filter { it.resourceType == resourceType }
-        )
-        return filtered
     }
 }

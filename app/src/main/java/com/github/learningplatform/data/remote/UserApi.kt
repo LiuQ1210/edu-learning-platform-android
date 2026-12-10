@@ -20,8 +20,7 @@ import retrofit2.http.Query
  *  - `ApiV1WatchHistoryController` GET  /api/v1/history/list?targetType=
  *                                  POST /api/v1/history/clear?targetType=
  *
- * 我的课程 / 加入退出课程 / 下载记录 / 他人博客主页 / 签到日历 后端尚未提供，
- * 这些功能在 Repository 里继续用本地样例数据渲染。
+ * 我的课程 / 他人博客主页已改用后端接口；退出课程后端尚未提供，Repository 明确报错。
  */
 interface UserApi {
 

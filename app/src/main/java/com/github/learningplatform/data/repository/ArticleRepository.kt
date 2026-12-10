@@ -162,7 +162,8 @@ private fun JsonObject.toArticle(): ArticleDto = ArticleDto(
     viewCount = int("viewCount"),
     likeCount = int("likeCount"),
     commentCount = int("commentCount"),
-    publishTime = str("createTime"),
+    favoriteCount = int("favoriteCount"),
+    publishTime = str("createTime").ifBlank { str("publishTime") },
     isFeatured = int("isFeatured") == 1,
     // 后端 status 是字符串："0"已发布 "1"草稿 "2"已下架 "3"待审核（见 PostStatus）
     status = str("status").toIntOrNull() ?: PostStatus.PUBLISHED

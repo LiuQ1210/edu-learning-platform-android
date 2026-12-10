@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.learningplatform.data.remote.dto.ArticleDto
@@ -301,6 +302,8 @@ private fun MyArticleRow(
 /**
  * 按标签浏览文章（接口 7.1 tagId 参数）。
  * 与社区流共用 ArticleDto，但只按标签筛选、不做分类切换。
+ *
+ * 版面对齐社区信息流：话题信息头 + 白底列表 + 「作者 · 日期 + 赞/藏/评」行。
  */
 @Composable
 fun TagArticlesScreen(
@@ -315,28 +318,59 @@ fun TagArticlesScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(pageGradientBrush(strong = false))
+            .background(MaterialTheme.colorScheme.background)
     ) {
-        BackTopBar(title = "话题 #${uiState.tagName.ifBlank { tagId.toString() }}", onBack = onBack)
+        BackTopBar(title = "话题", onBack = onBack)
+
+        if (uiState.tagName.isNotBlank() || uiState.tagDesc.isNotBlank()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 14.dp)
+            ) {
+                if (uiState.tagName.isNotBlank()) {
+                    Text(
+                        text = "# ${uiState.tagName}",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (uiState.tagDesc.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = uiState.tagDesc,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        color = TextSecondary
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "${formatCount(uiState.postCount)} 篇文章",
+                    fontSize = 12.sp,
+                    color = TextHint
+                )
+            }
+        }
 
         when {
             uiState.isLoading -> LoadingState()
-            uiState.error != null -> ErrorState(message = uiState.error.orEmpty(), onRetry = { viewModel.load(tagId) })
+            uiState.error != null -> ErrorState(message = uiState.error.orEmpty(), onRetry = { viewModel.load(tagId, force = true) })
             uiState.articles.isEmpty() -> EmptyState(message = "该话题下暂无文章")
             else -> LazyColumn(
-modifier = Modifier
-    .fillMaxSize()
-    .background(pageGradientBrush(strong = true)),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.surface),
                 contentPadding = PaddingValues(bottom = 24.dp)
             ) {
                 items(uiState.articles, key = { it.articleId }) { article ->
-                    ArticleRow(article = article, onClick = { onOpenArticle(article.articleId) })
-                    Box(
-                        modifier = Modifier
-                            .padding(start = 16.dp)
-                            .fillMaxWidth()
-                            .height(1.dp)
-                            .background(Divider)
+                    com.github.learningplatform.ui.community.ArticleFeedItem(
+                        article = article,
+                        onClick = { onOpenArticle(article.articleId) }
                     )
                 }
                 item {
@@ -359,55 +393,6 @@ modifier = Modifier
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun ArticleRow(article: ArticleDto, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = article.title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = TextPrimary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (article.summary.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = article.summary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Spacer(Modifier.height(6.dp))
-            Row {
-                MetaText(article.authorName.ifBlank { "匿名" })
-                Spacer(Modifier.width(10.dp))
-                MetaText("${formatCount(article.viewCount)} 阅读")
-                Spacer(Modifier.width(8.dp))
-                MetaText("${formatCount(article.likeCount)} 赞")
-            }
-        }
-        if (article.coverUrl.isNotBlank()) {
-            Spacer(Modifier.width(12.dp))
-            NetImage(
-                url = article.coverUrl,
-                modifier = Modifier
-                    .width(100.dp)
-                    .height(72.dp),
-                radius = 10.dp
-            )
         }
     }
 }

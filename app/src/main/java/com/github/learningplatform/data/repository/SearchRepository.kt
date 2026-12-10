@@ -8,7 +8,6 @@ import com.github.learningplatform.core.network.okBody
 import com.github.learningplatform.core.network.okTable
 import com.github.learningplatform.core.network.payload
 import com.github.learningplatform.core.network.str
-import com.github.learningplatform.data.demo.DemoData
 import com.github.learningplatform.data.remote.SearchApi
 import com.github.learningplatform.data.remote.dto.ContentItemDto
 import com.github.learningplatform.data.remote.dto.CourseDto
@@ -28,7 +27,8 @@ import javax.inject.Singleton
  *  - `type=2` 视频课程：GET /api/v1/search/course
  *  - 分类页点进来（有关键词为空 + categoryId）：走课程列表接口按分类浏览
  *
- * 搜索热词走 /api/v1/search/hot-words；后端暂无采集数据时回退本地样例。
+ * 搜索热词走 /api/v1/search/hot-words；后端没有采集数据时返回空列表，
+ * 由搜索页展示「暂无热门搜索」空态，客户端不再内置热词样例。
  */
 @Singleton
 class SearchRepository @Inject constructor(
@@ -94,21 +94,20 @@ class SearchRepository @Inject constructor(
     /**
      * 搜索热词：优先调后端 `GET /api/v1/search/hot-words`。
      *
-     * 后端目前没有搜索日志采集表，`hotWordList` 返回空数组；
-     * 空数组或接口异常时回退本地样例，保证搜索页热词区不留白。
+     * 后端暂无搜索日志时 `hotWordList` 返回空数组，客户端如实返回空列表，
+     * 不再用本地热词样例填充；接口异常同样返回空列表，不阻塞搜索。
      */
     suspend fun getHotWords(size: Int = 10): List<HotWordDto> {
         return try {
             val d = searchApi.getHotWords(size).okBody().payload()
-            val words = ((d["hotWordList"] as? JsonArray) ?: JsonArray(emptyList()))
+            ((d["hotWordList"] as? JsonArray) ?: JsonArray(emptyList()))
                 .mapNotNull { it as? JsonObject }
                 .map { HotWordDto(keyword = it.str("keyword"), count = it.long("count")) }
                 .filter { it.keyword.isNotBlank() }
-            words.ifEmpty { DemoData.hotWords }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            DemoData.hotWords
+            emptyList()
         }
     }
 }

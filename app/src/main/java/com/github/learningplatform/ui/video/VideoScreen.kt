@@ -111,7 +111,6 @@ private sealed interface FeedItem {
  */
 @Composable
 fun VideoScreen(
-    onOpenCourse: (Long) -> Unit,
     onOpenPlayer: (Long, Long?) -> Unit,
     viewModel: VideoViewModel = hiltViewModel()
 ) {
@@ -243,7 +242,6 @@ fun VideoScreen(
                             val onToggleLike = remember(course.courseId) { { viewModel.toggleLike(course.courseId) } }
                             val onToggleFavorite = remember(course.courseId) { { viewModel.toggleFavorite(course.courseId) } }
                             val onOpenComments = remember(course.courseId) { { viewModel.openComments(course.courseId) } }
-                            val onOpenDetail = remember(course.courseId) { { onOpenCourse(course.courseId) } }
                             VideoPage(
                                 course = course,
                                 isActive = page == pagerState.currentPage,
@@ -252,8 +250,7 @@ fun VideoScreen(
                                 viewModel = viewModel,
                                 onToggleLike = onToggleLike,
                                 onToggleFavorite = onToggleFavorite,
-                                onOpenComments = onOpenComments,
-                                onOpenDetail = onOpenDetail
+                                onOpenComments = onOpenComments
                             )
                         }
                         null -> Unit
@@ -572,8 +569,7 @@ private fun VideoPage(
     viewModel: VideoViewModel,
     onToggleLike: () -> Unit,
     onToggleFavorite: () -> Unit,
-    onOpenComments: () -> Unit,
-    onOpenDetail: () -> Unit
+    onOpenComments: () -> Unit
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
         // 未拿到播放凭证前先显示封面；拿到且处于当前页才真正起播
@@ -656,14 +652,14 @@ private fun VideoPage(
                 .align(Alignment.BottomStart)
                 .padding(start = 16.dp, end = 80.dp, bottom = 46.dp)
         ) {
+            // 标题只做展示：不再支持点击跳课程详情（点击画面仍是暂停/播放）
             Text(
                 text = course.title,
                 style = MaterialTheme.typography.titleMedium,
                 color = Color.White,
                 fontWeight = FontWeight.Bold,
                 maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.clickable(onClick = onOpenDetail)
+                overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
