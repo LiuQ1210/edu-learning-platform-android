@@ -16,6 +16,7 @@ import javax.inject.Singleton
 class RetrofitClient @Inject constructor(
     authInterceptor: AuthInterceptor,
     idempotencyInterceptor: IdempotencyInterceptor,
+    sessionExpiryInterceptor: SessionExpiryInterceptor,
     tokenAuthenticator: TokenAuthenticator
 ) {
     private val json = AppJson
@@ -26,6 +27,8 @@ class RetrofitClient @Inject constructor(
         .writeTimeout(Constants.WRITE_TIMEOUT, TimeUnit.SECONDS)
         .addInterceptor(authInterceptor)
         .addInterceptor(idempotencyInterceptor)
+        // 放在鉴权/幂等之后：只观察最终响应码，不改变请求本身
+        .addInterceptor(sessionExpiryInterceptor)
         .authenticator(tokenAuthenticator)
         .apply {
             if (BuildConfig.DEBUG) {

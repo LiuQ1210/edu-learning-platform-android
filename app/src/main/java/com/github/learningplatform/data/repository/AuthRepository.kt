@@ -7,6 +7,8 @@ import com.github.learningplatform.core.network.int
 import com.github.learningplatform.core.network.okBody
 import com.github.learningplatform.core.network.payload
 import com.github.learningplatform.core.network.str
+import com.github.learningplatform.core.session.SessionManager
+import com.github.learningplatform.data.local.PointsBalanceStore
 import com.github.learningplatform.data.local.TaskCenterStore
 import com.github.learningplatform.data.local.UserPreferences
 import com.github.learningplatform.data.remote.AuthApi
@@ -28,7 +30,9 @@ class AuthRepository @Inject constructor(
     private val authApi: AuthApi,
     private val userPreferences: UserPreferences,
     private val authInterceptor: AuthInterceptor,
-    private val taskCenterStore: TaskCenterStore
+    private val taskCenterStore: TaskCenterStore,
+    private val sessionManager: SessionManager,
+    private val pointsBalanceStore: PointsBalanceStore
 ) {
 
     /** 图形验证码：下载 JPEG 字节流，转 base64 返回给 UI */
@@ -61,6 +65,10 @@ class AuthRepository @Inject constructor(
 
         // token 先放内存，保证本次会话的请求都带鉴权
         authInterceptor.setToken(token)
+        // 重新布防会话失效处理：上一次 401 的去重标记不能影响这次新登录
+        sessionManager.reset()
+        // 上一个账号的积分余额不能带进新会话
+        pointsBalanceStore.clear()
         // 仅「记住我」才把登录态写入 DataStore；不记住时不落盘，冷启动回到登录页。
         // 同时清掉上一次可能残留的持久化登录资料，避免冷启动读到旧账号。
         if (rememberMe) {
@@ -101,6 +109,7 @@ class AuthRepository @Inject constructor(
         authInterceptor.clearToken()
         userPreferences.clearOnLogout()
         taskCenterStore.clear()
+        pointsBalanceStore.clear()
     }
 
     /**
@@ -137,6 +146,7 @@ class AuthRepository @Inject constructor(
         authInterceptor.clearToken()
         userPreferences.clearOnLogout()
         taskCenterStore.clear()
+        pointsBalanceStore.clear()
         userPreferences.saveLastPhone(phone)
     }
 
@@ -156,6 +166,7 @@ class AuthRepository @Inject constructor(
         } finally {
             authInterceptor.clearToken()
             userPreferences.clear()
+            pointsBalanceStore.clear()
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.github.learningplatform.ui
 
+import com.github.learningplatform.core.constants.Constants
 import com.github.learningplatform.core.network.ApiException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,5 +29,9 @@ suspend fun <S> MutableStateFlow<S>.apiCall(
 }
 
 /** 接口异常直接展示后端 message；网络/解析异常给统一文案 */
-fun Throwable.readableMessage(): String =
-    if (this is ApiException) message else "网络异常，请稍后重试"
+fun Throwable.readableMessage(): String = when {
+    this !is ApiException -> "网络异常，请稍后重试"
+    // 401 由 SessionManager 统一跳登录页，页面即使先渲染了一帧错误也不能再显示 HTTP 码
+    code == Constants.CODE_UNAUTHORIZED -> "登录已失效，请重新登录"
+    else -> message
+}

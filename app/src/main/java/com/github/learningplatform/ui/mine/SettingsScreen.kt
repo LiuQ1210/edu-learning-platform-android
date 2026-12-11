@@ -323,15 +323,14 @@ fun ChangePasswordScreen(
                 value = uiState.oldPassword,
                 onValueChange = viewModel::onOldPasswordChange,
                 label = "当前密码",
-                placeholder = "请输入当前密码",
-                isError = uiState.error != null
+                placeholder = "请输入当前密码"
             )
             Spacer(Modifier.height(16.dp))
             CommonTextField(
                 value = uiState.newPassword,
                 onValueChange = viewModel::onNewPasswordChange,
                 label = "新密码",
-                placeholder = "6-20 位，建议字母+数字",
+                placeholder = "6-20 位",
                 visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation()
             )
             Spacer(Modifier.height(16.dp))
@@ -340,10 +339,22 @@ fun ChangePasswordScreen(
                 onValueChange = viewModel::onConfirmPasswordChange,
                 label = "确认新密码",
                 placeholder = "请再次输入新密码",
-                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                isError = uiState.error != null,
-                errorMessage = uiState.error.orEmpty()
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation()
             )
+
+            // 统一错误位：旧密码错误、两次不一致等都在提交按钮上方展示，
+            // 不再只挂在「确认新密码」输入框下面（旧密码错误时位置会误导用户）
+            if (uiState.error != null) {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = uiState.error.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 4.dp)
+                )
+            }
 
             Spacer(Modifier.height(28.dp))
             androidx.compose.material3.Button(
