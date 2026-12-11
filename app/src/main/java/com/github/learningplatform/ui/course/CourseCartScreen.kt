@@ -83,7 +83,8 @@ fun CourseCartScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    // 从确认页/订单页返回时刷新：支付成功后后端会把已购课程移出购物车
+    // 从确认页/订单页返回时刷新：支付成功后客户端已把已购课程移出购物车，
+    // 这里再回源一次，让列表金额、失效态与后端保持一致
     val lifecycleOwner = LocalLifecycleOwner.current
     var resumedOnce by remember { mutableStateOf(false) }
     DisposableEffect(lifecycleOwner) {

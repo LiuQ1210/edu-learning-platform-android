@@ -71,6 +71,15 @@ data class CourseDetailUiState(
         detail.videoLocked ?: !(detail.isFree == 1 || detail.isJoined)
 
     /**
+     * 是否允许从课程详情进入阿星。
+     *
+     * 直接复用 [isLocked] 的口径：后端 `videoLocked` 已经综合了
+     * 免费、已购/已加入、作者、管理员；付费未购时为 true。
+     * 注意不要只用 `isJoined`：免费未加入、作者/管理员都会被误判成未购买。
+     */
+    fun canUseAxing(detail: CourseDetailDto): Boolean = !isLocked(detail)
+
+    /**
      * 是否可直接播放。
      *
      * 有 `videoLocked` 时完全听后端：true 全锁，false 全开（免费/已购/作者/管理员）。
@@ -307,14 +316,19 @@ class CourseDetailViewModel @Inject constructor(
             _uiState.value = _uiState.value.copy(purchasing = true)
             try {
                 val result = courseRepository.unlockCourse(courseId, isFree = free)
+                // 付费课直接买成功后同样要把课程移出购物车：后端支付只发权益、不清理购物车，
+                // 不处理的话用户回到购物车还能看到这门已购课程。
+                if (result != null) {
+                    courseRepository.removeCoursesFromCart(listOf(courseId))
+                }
                 val fresh = runCatching {
                     courseRepository.getCourseDetail(courseId, forceRefresh = true)
                 }.getOrNull()
                 _uiState.value = _uiState.value.copy(
                     purchasing = false,
                     detail = fresh ?: _uiState.value.detail?.copy(isJoined = true),
-                    // 付费购买成功后后端可能已把课移出购物车，以重拉到的详情为准
-                    inCart = fresh?.inCart ?: _uiState.value.inCart,
+                    // 已购课程不再有加购态；免费课保持原状态
+                    inCart = if (result != null) false else fresh?.inCart ?: _uiState.value.inCart,
                     message = if (result == null) {
                         "已加入课程，可以观看全部视频"
                     } else {

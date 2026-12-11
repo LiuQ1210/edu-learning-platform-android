@@ -393,6 +393,9 @@ internal fun TargetRow(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        // 封面统一占位：文章类内容后端可能不返回封面（cover 为空串），
+        // 以前整块不占位，列表左右参差；现在固定尺寸 + NetImage 的默认占位图，
+        // 空封面 / 地址失效时显示统一图标，加载成功再覆盖。
         NetImage(
             url = cover,
             modifier = Modifier

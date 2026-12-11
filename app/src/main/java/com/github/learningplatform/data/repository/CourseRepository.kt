@@ -31,6 +31,7 @@ import com.github.learningplatform.domain.model.CartPaymentMethod
 import com.github.learningplatform.domain.model.CartPaymentResult
 import com.github.learningplatform.domain.model.CourseCart
 import com.github.learningplatform.domain.model.CourseCartItem
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -298,6 +299,27 @@ class CourseRepository @Inject constructor(
         courseApi.removeCourseFromCart(
             buildJsonObject { put("courseId", courseId) }
         ).okBody()
+    }
+
+    /**
+     * 支付成功后把已购课程移出购物车。
+     *
+     * 后端 `cart/mock-pay`（以及单课 `order/mock-pay`）目前只发课程权益，
+     * 不保证删除购物车条目，导致「付完钱回到购物车课程还在」。所以客户端主动
+     * 逐门调用 `cart/remove`（后端幂等）：
+     *  - 单门失败只影响它自己，购物车页加载时还会按失效原因再兜底清理一次；
+     *  - 清理失败不能反过来影响已经成功的支付，异常在这里吞掉。
+     */
+    suspend fun removeCoursesFromCart(courseIds: List<Long>) {
+        courseIds.filter { it > 0 }.distinct().forEach { courseId ->
+            try {
+                removeCourseFromCart(courseId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // 忽略：购物车残留不影响支付结果
+            }
+        }
     }
 
     suspend fun clearCourseCart() {
