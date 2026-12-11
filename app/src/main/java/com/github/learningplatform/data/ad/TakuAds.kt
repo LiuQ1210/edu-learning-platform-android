@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.view.ViewGroup
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.anythink.core.api.ATAdConst
@@ -63,6 +64,8 @@ object TakuAds {
     fun applyConfig(newConfig: AdConfig) {
         val oldRewardPlacement = config.reward?.takuPlacementId
         config = newConfig
+        // 广告位被下线/换了 placement 时，把旧库存释放掉，避免拿着一个已经不该展示的广告
+        pruneNativeStock(newConfig.slots.values.map { it.takuPlacementId }.toSet())
         if (!initialized) return
 
         val newRewardPlacement = newConfig.reward?.takuPlacementId
@@ -167,41 +170,72 @@ object TakuAds {
             Build.HARDWARE.contains("goldfish") ||
             Build.HARDWARE.contains("ranchu")
 
+    /** 原生广告的加载状态，UI 据此决定「骨架 / 广告 / 不占位」。 */
+    enum class NativeLoadState { IDLE, LOADING, READY, FAILED }
+
     /**
-     * 页面自持的一次性原生请求（首页/社区信息流用）。
+     * 已加载好的原生广告句柄。
      *
-     * 一条原生广告只能挂在一个视图上，所以这些页面各自请求、各自销毁，
-     * 不共用短视频流那份单条缓存。
+     * 为什么连 [ATNative] 一起持有：广告对象由 ATNative 持有，只留 NativeAd 的话
+     * ATNative 可能被回收，销毁时机就丢了。统一在卡片离开组合时释放。
      */
-    class NativeAdRequest internal constructor() {
-        private var cancelled = false
-        internal var onResult: ((NativeAd?) -> Unit)? = null
-
-        /** 页面销毁时调用：之后的回调不再分发 */
-        fun cancel() {
-            cancelled = true
-            onResult = null
-        }
-
-        internal fun deliver(ad: NativeAd?) {
-            if (!cancelled) onResult?.invoke(ad)
+    class NativeAdHandle internal constructor(
+        val ad: NativeAd,
+        private val owner: ATNative,
+    ) {
+        fun destroy() {
+            runCatching { ad.destory() }
+            runCatching { owner.destroyAd() }
         }
     }
 
-    /** 发起一次独立原生请求；成功回调广告对象，无填充回调 null */
-    fun requestNative(
-        context: Context,
-        placementId: String,
-        widthPx: Int,
-        heightPx: Int,
-        onResult: (NativeAd?) -> Unit,
-    ): NativeAdRequest {
-        val request = NativeAdRequest()
-        request.onResult = onResult
-        if (placementId.isBlank()) {
-            log("未配置原生广告位，跳过")
-            request.deliver(null)
-            return request
+    private val nativeLock = Any()
+    private val nativeStock = HashMap<String, Pair<NativeAdHandle, Long>>()
+    private val nativeAttempts = HashMap<String, Int>()
+    private val nativeLastFailAt = HashMap<String, Long>()
+    private val nativeStates = mutableStateMapOf<String, NativeLoadState>()
+
+    /** 库存有效期：超过后广告可能已失效，直接丢弃重拉 */
+    private const val NATIVE_STOCK_TTL_MS = 20 * 60 * 1000L
+
+    /** 单个广告位连续失败上限；超过后进入冷却，避免一直打请求 */
+    private const val NATIVE_MAX_ATTEMPTS = 3
+    private const val NATIVE_RETRY_COOLDOWN_MS = 60 * 1000L
+
+    fun nativeStateOf(placementId: String): NativeLoadState =
+        nativeStates[placementId] ?: NativeLoadState.IDLE
+
+    /** dp 版本预取，页面层直接调用 */
+    fun prefetchNative(context: Context, placementId: String, heightDp: Int) {
+        val dm = context.resources.displayMetrics
+        prefetchNative(context, placementId, dm.widthPixels, (heightDp * dm.density).toInt())
+    }
+
+    /**
+     * 预取一条原生广告放进库存（幂等）。
+     *
+     * 为什么不在卡片里直接请求：卡片只有进视口才会被组合，社区页广告位在第 4 条之后，
+     * 用户滑到那儿才开始请求，必然等 1~3 秒。页面一进来就预取，滑到时直接命中库存，
+     * 感知是「秒出」。
+     *
+     * 一条原生广告只能挂一个视图，所以库存按 placementId 只留一条，被 [takeNative] 消费后
+     * 再由调用方补货。
+     */
+    fun prefetchNative(context: Context, placementId: String, widthPx: Int, heightPx: Int) {
+        if (placementId.isBlank()) return
+
+        synchronized(nativeLock) {
+            if (nativeStock.containsKey(placementId)) return
+            if (nativeStates[placementId] == NativeLoadState.LOADING) return
+
+            val attempts = nativeAttempts[placementId] ?: 0
+            if (attempts >= NATIVE_MAX_ATTEMPTS) {
+                val lastFail = nativeLastFailAt[placementId] ?: 0L
+                if (SystemClock.elapsedRealtime() - lastFail < NATIVE_RETRY_COOLDOWN_MS) return
+                nativeAttempts[placementId] = 0
+            }
+            nativeAttempts[placementId] = (nativeAttempts[placementId] ?: 0) + 1
+            nativeStates[placementId] = NativeLoadState.LOADING
         }
 
         val appContext = context.applicationContext
@@ -212,13 +246,23 @@ object TakuAds {
             object : ATNativeNetworkListener {
                 override fun onNativeAdLoaded() {
                     val ad = atNative?.getNativeAd()
-                    if (ad == null) log("原生加载成功但广告对象为空[$placementId]")
-                    request.deliver(ad)
+                    if (ad == null) {
+                        log("原生加载成功但广告对象为空[$placementId]")
+                        markNativeFailed(placementId)
+                        return
+                    }
+                    synchronized(nativeLock) {
+                        nativeStock[placementId] =
+                            NativeAdHandle(ad, atNative!!) to SystemClock.elapsedRealtime()
+                        nativeAttempts[placementId] = 0
+                        nativeStates[placementId] = NativeLoadState.READY
+                    }
+                    log("原生就绪[$placementId]")
                 }
 
                 override fun onNativeAdLoadFail(error: AdError?) {
+                    markNativeFailed(placementId)
                     log("原生加载失败[$placementId] code=${error?.code} desc=${error?.desc}")
-                    request.deliver(null)
                 }
             },
         )
@@ -230,7 +274,55 @@ object TakuAds {
         )
         atNative.makeAdRequest()
         log("已请求加载原生[$placementId] size=${widthPx}x$heightPx")
-        return request
+    }
+
+    private fun markNativeFailed(placementId: String) {
+        synchronized(nativeLock) {
+            nativeLastFailAt[placementId] = SystemClock.elapsedRealtime()
+            nativeStates[placementId] = NativeLoadState.FAILED
+        }
+    }
+
+    /**
+     * 丢弃不再属于当前配置的库存。
+     *
+     * 场景：运营把某个广告位关掉或换了 placement。旧广告对象还留在 stock 里，
+     * 既占内存，又可能在下次进入页面时被取出来展示一个「本不该出现」的广告。
+     */
+    private fun pruneNativeStock(validPlacementIds: Set<String>) {
+        synchronized(nativeLock) {
+            val iterator = nativeStock.entries.iterator()
+            while (iterator.hasNext()) {
+                val (placementId, entry) = iterator.next()
+                if (placementId !in validPlacementIds) {
+                    entry.first.destroy()
+                    iterator.remove()
+                    nativeStates[placementId] = NativeLoadState.IDLE
+                    log("广告位已下线，释放原生库存[$placementId]")
+                }
+            }
+        }
+    }
+
+    /**
+     * 取走库存（消费即移除）。
+     *
+     * 过期或已失效的丢掉并返回 null，调用方随后会重新预取。
+     */
+    fun takeNative(placementId: String): NativeAdHandle? {
+        synchronized(nativeLock) {
+            val entry = nativeStock.remove(placementId) ?: return null
+            val (candidate, createdAt) = entry
+            val expired = SystemClock.elapsedRealtime() - createdAt > NATIVE_STOCK_TTL_MS
+            if (expired || !candidate.ad.isValid) {
+                candidate.destroy()
+                nativeStates[placementId] = NativeLoadState.IDLE
+                log("原生库存已过期/失效，丢弃[$placementId]")
+                return null
+            }
+            nativeStates[placementId] = NativeLoadState.IDLE
+            return candidate
+        }
     }
 
     // ------------------------------------------------------------------ 激励视频
