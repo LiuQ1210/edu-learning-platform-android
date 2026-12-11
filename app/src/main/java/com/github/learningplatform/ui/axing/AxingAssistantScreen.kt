@@ -88,6 +88,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.github.learningplatform.ui.course.formatDuration
 import com.github.learningplatform.ui.nav.NavIcons
 import com.github.learningplatform.ui.theme.Divider
 import com.github.learningplatform.ui.theme.Primary
@@ -116,6 +117,12 @@ fun AxingAssistantScreen(
     viewModel: AxingViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    // 社区模式：从历史里打开的 community 会话，只围绕帖子问答，不出现课程能力
+    val communityMode = state.sessionScene == "community"
+    val communitySubtitle = state.communityPostTitle
+        .takeIf { it.isNotBlank() }
+        ?.let { "社区问答 · 关于《$it》" }
+        ?: "社区问答 · 仅限当前帖子"
     val context = LocalContext.current
     val listState = rememberLazyListState()
     val focusManager = LocalFocusManager.current
@@ -165,16 +172,23 @@ fun AxingAssistantScreen(
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             AxingTopBar(
-                subtitle = "学习不迷路，阿星来帮助",
+                subtitle = if (communityMode) communitySubtitle else "学习不迷路，阿星来帮助",
                 onOpenDrawer = viewModel::openDrawer,
                 onClose = onClose
             )
 
-            if (state.messages.isEmpty()) {
-                AxingEmptyState(
-                    modifier = Modifier.weight(1f),
-                    onSuggestion = viewModel::useSuggestion
-                )
+            if (state.messages.isEmpty() && !state.isThinking) {
+                if (communityMode) {
+                    CommunityEmptyState(
+                        modifier = Modifier.weight(1f),
+                        postTitle = state.communityPostTitle
+                    )
+                } else {
+                    AxingEmptyState(
+                        modifier = Modifier.weight(1f),
+                        onSuggestion = viewModel::useSuggestion
+                    )
+                }
             } else {
                 LazyColumn(
                     state = listState,
@@ -250,8 +264,12 @@ fun AxingAssistantScreen(
                 input = state.input,
                 capability = state.capability,
                 course = state.course,
+                hasVideo = state.videoId > 0,
+                videoTitle = state.videoTitle,
                 images = state.images,
                 pptPages = state.pptPages,
+                communityMode = communityMode,
+                postTitle = state.communityPostTitle,
                 onInputChange = viewModel::setInput,
                 onSelectCapability = viewModel::selectCapability,
                 onClearCapability = viewModel::clearCapability,
@@ -266,16 +284,27 @@ fun AxingAssistantScreen(
             )
         }
 
-        if (state.showCoursePicker) {
+        if (state.showCoursePicker && !communityMode) {
             AxingCoursePicker(
+                mode = state.coursePickerMode,
                 selected = state.course,
                 courses = state.courses,
                 total = state.coursesTotal,
                 loading = state.coursesLoading,
                 error = state.coursesError,
+                videoCourse = state.videoPickerCourse,
+                videos = state.videos,
+                videosLoading = state.videosLoading,
+                videosError = state.videosError,
+                videosLocked = state.videosLocked,
+                selectedVideoId = state.videoId,
                 onRetry = viewModel::retryCourses,
                 onLoadMore = viewModel::loadMoreCourses,
                 onSelect = viewModel::selectCourse,
+                onOpenVideos = viewModel::openCourseVideos,
+                onRetryVideos = viewModel::retryVideos,
+                onSelectVideo = viewModel::selectVideo,
+                onBack = viewModel::backToCoursePicker,
                 onDismiss = viewModel::closeCoursePicker
             )
         }
@@ -294,6 +323,8 @@ fun AxingAssistantScreen(
             onOpenMemory = viewModel::openMemories,
             streamingReply = state.streamingReply,
             onToggleStreaming = viewModel::toggleStreamingReply,
+            showNewChat = !communityMode,
+            showStreaming = !communityMode,
             hasMoreSessions = state.sessions.size < state.sessionTotal,
             onLoadMoreSessions = viewModel::loadMoreSessions
         )
@@ -373,7 +404,9 @@ private fun AxingTopBar(
             Text(
                 text = subtitle,
                 fontSize = 11.sp,
-                color = TextHint
+                color = TextHint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
         CircleIconButton(icon = NavIcons.Close, description = "关闭", onClick = onClose)
@@ -443,6 +476,48 @@ private fun AxingEmptyState(
             color = TextHint
         )
         Spacer(Modifier.height(24.dp))
+    }
+}
+
+/**
+ * 社区模式的空态：社区问答只能从帖子进入，所以这里不展示课程建议，
+ * 也不提供「新对话」按钮，只说明当前帖子的边界。
+ */
+@Composable
+private fun CommunityEmptyState(
+    modifier: Modifier = Modifier,
+    postTitle: String
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 18.dp)
+    ) {
+        Text(
+            text = "社区问答",
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
+            color = TextPrimary
+        )
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = if (postTitle.isNotBlank()) {
+                "这个会话只能围绕《$postTitle》提问。"
+            } else {
+                "这个会话只能围绕打开阿星的那篇帖子提问。"
+            },
+            fontSize = 14.sp,
+            lineHeight = 22.sp,
+            color = TextSecondary
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "课程摘要、视频总结、生成 PPT 这些课程能力不会出现在社区问答里；" +
+                "需要问课程，请从课程详情或首页进入阿星。",
+            fontSize = 12.sp,
+            lineHeight = 19.sp,
+            color = TextHint
+        )
     }
 }
 
@@ -604,7 +679,10 @@ private fun AnswerSection(
             AnswerActionChip(label = "重新生成", icon = NavIcons.Refresh, onClick = onRegenerate)
             // act 已通过 generate_ppt 出了卡片时，不再重复露出「做成 PPT」
             val hasDeck = answer.blocks.any { block -> block is AxingBlock.Deck }
-            if (answer.capability != AxingCapability.PPT && !hasDeck) {
+            if (answer.capability != AxingCapability.PPT &&
+                answer.capability != AxingCapability.COMMUNITY &&
+                !hasDeck
+            ) {
                 AnswerActionChip(label = "做成 PPT", icon = AxingIcons.Slideshow, onClick = onMakePpt)
             }
         }
@@ -1154,8 +1232,13 @@ private fun AxingInputBar(
     input: String,
     capability: AxingCapability?,
     course: AxingCourse?,
+    hasVideo: Boolean,
+    videoTitle: String,
     images: List<String>,
     pptPages: Int,
+    /** 社区模式：只允许文字、只问当前帖子，隐藏课程胶囊 / 图片 / 选课 */
+    communityMode: Boolean = false,
+    postTitle: String = "",
     onInputChange: (String) -> Unit,
     onSelectCapability: (AxingCapability) -> Unit,
     onClearCapability: () -> Unit,
@@ -1164,17 +1247,45 @@ private fun AxingInputBar(
     onPptPages: (Int) -> Unit,
     onSend: () -> Unit
 ) {
+    // 没点胶囊时按输入内容推断能力，和 send() 用同一套规则，
+    // 这样锁定课程下输入「总结…」时也能提前提示并禁用发送。
+    val effectiveCapability = if (communityMode) {
+        null
+    } else {
+        capability ?: input.takeIf { it.isNotBlank() }?.let { inferCapability(it) }
+    }
+    val videoBlocked = !communityMode && effectiveCapability?.needsVideo == true && !hasVideo
+    val courseBlocked = !communityMode && effectiveCapability?.needsCourse == true &&
+        (course == null || course.locked)
+    val blocked = videoBlocked || courseBlocked
     val placeholder = when {
+        communityMode -> postTitle.takeIf { it.isNotBlank() }
+            ?.let { "就《$it》提问…" }
+            ?: "就这篇帖子提问…"
+        videoBlocked -> "请选择要总结的视频…"
+        // 锁定 / 未选课程时直接说明原因，避免用户以为还能问
+        courseBlocked && course != null -> "《${course.title}》还未购买，购买后才能提问"
+        courseBlocked -> "请先选择课程…"
+        effectiveCapability?.needsVideo == true && hasVideo ->
+            videoTitle.takeIf { it.isNotBlank() }
+                ?.let { "总结《$it》…" }
+                ?: "已选择视频，可直接总结…"
         // 课程类能力：输入框直接提示当前课程，和胶囊选中态对应
         course != null && (capability == null || capability.needsCourse) ->
             "就《${course.title}》提问…"
         capability != null -> "可以补充要求，也可以直接发送"
         else -> "问课程、查数据、做 PPT..."
     }
-    // 课程问答 / 课程摘要是「就某门课提问」，必须先有输入内容；
-    // 视频总结、数据查询等能力可以直接发送。
-    val canSend = input.isNotBlank() || images.isNotEmpty() ||
-        (capability != null && !capability.needsCourse)
+    // 课程问答 / 摘要必须先输入问题；视频总结、生成 PPT 等可以只选能力直接发。
+    // 课程被锁 / 没选课程 / 视频总结没选视频时，发送统一置灰。
+    val canSend = if (communityMode) {
+        input.isNotBlank()
+    } else {
+        !blocked && (
+            input.isNotBlank() || images.isNotEmpty() ||
+                (capability != null && !capability.needsQuestion)
+            )
+    }
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -1200,7 +1311,7 @@ private fun AxingInputBar(
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
                 // 选到「PPT」能力时才出现页数选择，避免平时占地方
-                if (capability == AxingCapability.PPT) {
+                if (!communityMode && capability == AxingCapability.PPT) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(bottom = 8.dp)
@@ -1217,7 +1328,7 @@ private fun AxingInputBar(
                         }
                     }
                 }
-                if (images.isNotEmpty()) {
+                if (!communityMode && images.isNotEmpty()) {
                     Row(
                         modifier = Modifier.padding(bottom = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1266,7 +1377,13 @@ private fun AxingInputBar(
                     decorationBox = { inner ->
                         Box {
                             if (input.isBlank()) {
-                                Text(text = placeholder, fontSize = 13.sp, color = TextHint)
+                                Text(
+                                    text = placeholder,
+                                    fontSize = 13.sp,
+                                    color = TextHint,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                             inner()
                         }
@@ -1275,36 +1392,41 @@ private fun AxingInputBar(
 
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .clickable(onClick = onPickImage),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            NavIcons.Add,
-                            contentDescription = "添加图片",
-                            tint = Primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    LazyRow(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        items(AxingInputCapabilities) { cap ->
-                            CapabilityChip(
-                                capability = cap,
-                                selected = capability == cap,
-                                onClick = { onSelectCapability(cap) },
-                                onClear = onClearCapability
+                    if (communityMode) {
+                        // 社区模式不提供图片入口和课程胶囊，只留输入 + 发送
+                        Spacer(Modifier.weight(1f))
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .clickable(onClick = onPickImage),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                NavIcons.Add,
+                                contentDescription = "添加图片",
+                                tint = Primary,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
+                        Spacer(Modifier.width(8.dp))
+                        LazyRow(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(AxingInputCapabilities) { cap ->
+                                CapabilityChip(
+                                    capability = cap,
+                                    selected = capability == cap,
+                                    onClick = { onSelectCapability(cap) },
+                                    onClear = onClearCapability
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
                     }
-                    Spacer(Modifier.width(8.dp))
                     Box(
                         modifier = Modifier
                             .size(38.dp)
@@ -1424,14 +1546,25 @@ private fun CapabilityChip(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AxingCoursePicker(
+    mode: AxingPickerMode,
     selected: AxingCourse?,
     courses: List<AxingCourse>,
     total: Int,
     loading: Boolean,
     error: String?,
+    videoCourse: AxingCourse?,
+    videos: List<AxingVideo>,
+    videosLoading: Boolean,
+    videosError: String?,
+    videosLocked: Boolean,
+    selectedVideoId: Long,
     onRetry: () -> Unit,
     onLoadMore: () -> Unit,
     onSelect: (AxingCourse) -> Unit,
+    onOpenVideos: (AxingCourse) -> Unit,
+    onRetryVideos: () -> Unit,
+    onSelectVideo: (AxingVideo) -> Unit,
+    onBack: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1441,108 +1574,244 @@ private fun AxingCoursePicker(
         containerColor = MaterialTheme.colorScheme.surface,
         dragHandle = { BottomSheetDefaults.DragHandle() }
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 22.dp)
-                .padding(bottom = 20.dp)
-        ) {
-            Row(verticalAlignment = Alignment.Top) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "选一门课程",
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimary
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = selected?.let { "已默认《${it.title}》，也可以换一门课" }
-                            ?: "选好后阿星会按这门课回答",
-                        fontSize = 14.sp,
-                        color = TextHint
-                    )
-                }
-                CircleIconButton(NavIcons.Close, "关闭", onDismiss)
-            }
-            Spacer(Modifier.height(18.dp))
-            when {
-                loading && courses.isEmpty() -> Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(10.dp))
-                    Text("正在加载课程…", fontSize = 14.sp, color = TextSecondary)
-                }
-                error != null && courses.isEmpty() -> Column {
-                    Text(text = error, fontSize = 14.sp, color = TextSecondary)
-                    Spacer(Modifier.height(8.dp))
-                    TextButton(onClick = onRetry) { Text("重试") }
-                }
-                courses.isEmpty() && selected == null -> Text(
-                    text = "暂无可选课程",
+        if (videoCourse != null) {
+            VideoPickerContent(
+                course = videoCourse,
+                videos = videos,
+                loading = videosLoading,
+                error = videosError,
+                locked = videosLocked,
+                selectedVideoId = selectedVideoId,
+                onRetry = onRetryVideos,
+                onSelect = onSelectVideo,
+                onBack = onBack,
+                onDismiss = onDismiss
+            )
+        } else {
+            CoursePickerContent(
+                mode = mode,
+                selected = selected,
+                courses = courses,
+                total = total,
+                loading = loading,
+                error = error,
+                onRetry = onRetry,
+                onLoadMore = onLoadMore,
+                onSelect = onSelect,
+                onOpenVideos = onOpenVideos,
+                onDismiss = onDismiss
+            )
+        }
+    }
+}
+
+@Composable
+private fun CoursePickerContent(
+    mode: AxingPickerMode,
+    selected: AxingCourse?,
+    courses: List<AxingCourse>,
+    total: Int,
+    loading: Boolean,
+    error: String?,
+    onRetry: () -> Unit,
+    onLoadMore: () -> Unit,
+    onSelect: (AxingCourse) -> Unit,
+    onOpenVideos: (AxingCourse) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val videoMode = mode == AxingPickerMode.VIDEO
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 22.dp)
+            .padding(bottom = 20.dp)
+    ) {
+        Row(verticalAlignment = Alignment.Top) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "选一门课程",
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = if (videoMode) {
+                        "选择课程后查看视频列表"
+                    } else {
+                        selected?.let { "已默认《${it.title}》，也可以换一门课" }
+                            ?: "选好后阿星会按这门课回答"
+                    },
                     fontSize = 14.sp,
                     color = TextHint
                 )
-                else -> LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
-                    // 进入时带过来的课不在当前页里时，先钉在最上面，保证默认课程可见
-                    val pinned = selected?.takeIf { current -> courses.none { it.id == current.id } }
-                    if (pinned != null) {
-                        item(key = "current-course") {
-                            CoursePickerRow(
-                                course = pinned,
-                                selected = true,
-                                onClick = { onSelect(pinned) }
-                            )
-                        }
-                        item(key = "current-divider") {
-                            HorizontalDivider(
-                                color = Divider,
-                                modifier = Modifier.padding(vertical = 4.dp)
-                            )
-                        }
-                    }
-                    items(courses, key = { it.id }) { course ->
+            }
+            CircleIconButton(NavIcons.Close, "关闭", onDismiss)
+        }
+        Spacer(Modifier.height(18.dp))
+        when {
+            loading && courses.isEmpty() -> Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(10.dp))
+                Text("正在加载课程…", fontSize = 14.sp, color = TextSecondary)
+            }
+            error != null && courses.isEmpty() -> Column {
+                Text(text = error, fontSize = 14.sp, color = TextSecondary)
+                Spacer(Modifier.height(8.dp))
+                TextButton(onClick = onRetry) { Text("重试") }
+            }
+            courses.isEmpty() && selected == null -> Text(
+                text = "暂无可选课程",
+                fontSize = 14.sp,
+                color = TextHint
+            )
+            else -> LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
+                val openRow: (AxingCourse) -> Unit = { course ->
+                    if (videoMode) onOpenVideos(course) else onSelect(course)
+                }
+                // 进入时带过来的课不在当前页里时，先钉在最上面
+                val pinned = selected?.takeIf { current -> courses.none { it.id == current.id } }
+                if (pinned != null) {
+                    item(key = "current-course") {
                         CoursePickerRow(
-                            course = course,
-                            selected = course.id == selected?.id,
-                            onClick = { onSelect(course) }
+                            course = pinned,
+                            selected = !videoMode,
+                            showArrow = videoMode,
+                            onClick = { openRow(pinned) }
                         )
                     }
-                    if (courses.size < total) {
-                        item(key = "load-more") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable(enabled = !loading, onClick = onLoadMore)
-                                    .padding(vertical = 12.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (loading) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(14.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("正在加载…", fontSize = 13.sp, color = TextHint)
-                                } else {
-                                    Text(
-                                        text = "加载更多（${courses.size}/$total）",
-                                        fontSize = 13.sp,
-                                        color = Primary
-                                    )
-                                }
+                    item(key = "current-divider") {
+                        HorizontalDivider(
+                            color = Divider,
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+                    }
+                }
+                items(courses, key = { it.id }) { course ->
+                    CoursePickerRow(
+                        course = course,
+                        selected = !videoMode && course.id == selected?.id,
+                        showArrow = videoMode,
+                        onClick = { openRow(course) }
+                    )
+                }
+                if (courses.size < total) {
+                    item(key = "load-more") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !loading, onClick = onLoadMore)
+                                .padding(vertical = 12.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (loading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("正在加载…", fontSize = 13.sp, color = TextHint)
+                            } else {
+                                Text(
+                                    text = "加载更多（${courses.size}/$total）",
+                                    fontSize = 13.sp,
+                                    color = Primary
+                                )
                             }
                         }
                     }
-                    if (error != null) {
-                        item(key = "load-error") {
-                            Column(modifier = Modifier.padding(vertical = 8.dp)) {
-                                Text(text = error, fontSize = 13.sp, color = TextSecondary)
-                                TextButton(onClick = onRetry) { Text("重试") }
-                            }
+                }
+                if (error != null) {
+                    item(key = "load-error") {
+                        Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                            Text(text = error, fontSize = 13.sp, color = TextSecondary)
+                            TextButton(onClick = onRetry) { Text("重试") }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VideoPickerContent(
+    course: AxingCourse,
+    videos: List<AxingVideo>,
+    loading: Boolean,
+    error: String?,
+    locked: Boolean,
+    selectedVideoId: Long,
+    onRetry: () -> Unit,
+    onSelect: (AxingVideo) -> Unit,
+    onBack: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 22.dp)
+            .padding(bottom = 20.dp)
+    ) {
+        Row(verticalAlignment = Alignment.Top) {
+            CircleIconButton(NavIcons.ArrowBack, "返回课程列表", onBack)
+            Spacer(Modifier.width(6.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = course.title,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(4.dp))
+                Text("选择一节视频做总结", fontSize = 13.sp, color = TextHint)
+            }
+            CircleIconButton(NavIcons.Close, "关闭", onDismiss)
+        }
+        Spacer(Modifier.height(18.dp))
+        when {
+            loading -> Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(10.dp))
+                Text("正在加载视频…", fontSize = 14.sp, color = TextSecondary)
+            }
+            locked -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    NavIcons.Lock,
+                    contentDescription = "未购买",
+                    tint = TextSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "该课程还未购买，购买后才能查看视频列表",
+                    fontSize = 14.sp,
+                    color = TextSecondary,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            error != null && videos.isEmpty() -> Column {
+                Text(text = error, fontSize = 14.sp, color = TextSecondary)
+                Spacer(Modifier.height(8.dp))
+                TextButton(onClick = onRetry) { Text("重试") }
+            }
+            videos.isEmpty() -> Text(
+                text = "该课程暂无视频",
+                fontSize = 14.sp,
+                color = TextHint
+            )
+            else -> LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
+                items(videos, key = { it.id }) { video ->
+                    VideoPickerRow(
+                        video = video,
+                        selected = video.id == selectedVideoId,
+                        onClick = { onSelect(video) }
+                    )
                 }
             }
         }
@@ -1553,8 +1822,82 @@ private fun AxingCoursePicker(
 private fun CoursePickerRow(
     course: AxingCourse,
     selected: Boolean,
+    showArrow: Boolean,
     onClick: () -> Unit
 ) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected && !showArrow) PrimaryContainer else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = course.title,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (selected && !showArrow) Primary else TextPrimary
+            )
+            if (course.subtitle.isNotBlank()) {
+                Spacer(Modifier.height(3.dp))
+                Text(text = course.subtitle, fontSize = 13.sp, color = TextHint)
+            }
+        }
+        if (showArrow) {
+            // 视频总结：课程右边是右箭头，点进去看该课程的视频列表
+            if (course.locked) {
+                Icon(
+                    NavIcons.Lock,
+                    contentDescription = "未购买",
+                    tint = TextSecondary,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+            }
+            Icon(
+                AxingIcons.ChevronRight,
+                contentDescription = "查看视频列表",
+                tint = TextHint,
+                modifier = Modifier.size(18.dp)
+            )
+        } else {
+            if (selected) {
+                Icon(
+                    NavIcons.Check,
+                    contentDescription = "当前课程",
+                    tint = Primary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(text = "当前", fontSize = 12.sp, color = Primary)
+            }
+            // 付费未购买（且不是作者/管理员）：右侧加锁标
+            if (course.locked) {
+                Spacer(Modifier.width(6.dp))
+                Icon(
+                    NavIcons.Lock,
+                    contentDescription = "未购买",
+                    tint = TextSecondary,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VideoPickerRow(
+    video: AxingVideo,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val meta = buildList {
+        if (video.chapter.isNotBlank()) add(video.chapter)
+        if (video.duration > 0) add(formatDuration(video.duration))
+    }.joinToString(" · ")
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1566,25 +1909,38 @@ private fun CoursePickerRow(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = course.title,
-                fontSize = 17.sp,
+                text = video.title,
+                fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = if (selected) Primary else TextPrimary
+                color = if (selected) Primary else TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-            if (course.subtitle.isNotBlank()) {
+            if (meta.isNotBlank()) {
                 Spacer(Modifier.height(3.dp))
-                Text(text = course.subtitle, fontSize = 13.sp, color = TextHint)
+                Text(
+                    text = meta,
+                    fontSize = 13.sp,
+                    color = TextHint,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
         if (selected) {
             Icon(
                 NavIcons.Check,
-                contentDescription = "当前课程",
+                contentDescription = "已选择",
                 tint = Primary,
                 modifier = Modifier.size(16.dp)
             )
-            Spacer(Modifier.width(4.dp))
-            Text(text = "当前", fontSize = 12.sp, color = Primary)
+        } else {
+            Icon(
+                NavIcons.Play,
+                contentDescription = null,
+                tint = TextHint,
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }
@@ -1608,6 +1964,9 @@ private fun AxingHistoryDrawer(
     onOpenMemory: () -> Unit,
     streamingReply: Boolean,
     onToggleStreaming: () -> Unit,
+    /** 社区模式没有课程「新对话」和流式开关：入口只能是帖子 */
+    showNewChat: Boolean = true,
+    showStreaming: Boolean = true,
     hasMoreSessions: Boolean,
     onLoadMoreSessions: () -> Unit
 ) {
@@ -1656,29 +2015,31 @@ private fun AxingHistoryDrawer(
                         CircleIconButton(NavIcons.Close, "关闭抽屉", onDismiss)
                     }
                     Spacer(Modifier.height(18.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(46.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(PrimaryContainer)
-                            .clickable(onClick = onNewChat),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Spacer(Modifier.width(14.dp))
-                        Icon(
-                            AxingIcons.NewChat,
-                            contentDescription = null,
-                            tint = Primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "新对话",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Primary
-                        )
+                    if (showNewChat) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(PrimaryContainer)
+                                .clickable(onClick = onNewChat),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Spacer(Modifier.width(14.dp))
+                            Icon(
+                                AxingIcons.NewChat,
+                                contentDescription = null,
+                                tint = Primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "新对话",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Primary
+                            )
+                        }
                     }
                     Spacer(Modifier.height(20.dp))
                     Text(text = "历史对话", fontSize = 12.sp, color = TextHint)
@@ -1780,32 +2141,34 @@ private fun AxingHistoryDrawer(
                             }
                         }
                     }
-                    HorizontalDivider(color = Divider)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            AxingIcons.Act,
-                            contentDescription = null,
-                            tint = TextSecondary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(text = "流式回答", fontSize = 15.sp, color = TextPrimary)
-                            Text(
-                                text = "逐字返回；关闭时提供记忆候选",
-                                fontSize = 11.sp,
-                                color = TextHint
+                    if (showStreaming) {
+                        HorizontalDivider(color = Divider)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                AxingIcons.Act,
+                                contentDescription = null,
+                                tint = TextSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(text = "流式回答", fontSize = 15.sp, color = TextPrimary)
+                                Text(
+                                    text = "逐字返回；关闭时提供记忆候选",
+                                    fontSize = 11.sp,
+                                    color = TextHint
+                                )
+                            }
+                            Switch(
+                                checked = streamingReply,
+                                onCheckedChange = { onToggleStreaming() }
                             )
                         }
-                        Switch(
-                            checked = streamingReply,
-                            onCheckedChange = { onToggleStreaming() }
-                        )
                     }
                     HorizontalDivider(color = Divider)
                     Row(

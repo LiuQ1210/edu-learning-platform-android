@@ -480,6 +480,7 @@ fun ArticleDetailScreen(
     if (showAskAxing) {
         AxingPostSheet(
             articleTitle = uiState.detail?.title.orEmpty(),
+            postId = articleId,
             onDismiss = { showAskAxing = false }
         )
     }

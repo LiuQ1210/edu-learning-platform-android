@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.learningplatform.core.network.ApiException
+import com.github.learningplatform.data.local.UserPreferences
 import com.github.learningplatform.data.remote.dto.AgentActDetail
 import com.github.learningplatform.data.remote.dto.AgentMemoryDto
 import com.github.learningplatform.data.remote.dto.AgentMessageDto
@@ -13,6 +14,7 @@ import com.github.learningplatform.data.remote.dto.AgentSessionDto
 import com.github.learningplatform.data.remote.dto.AgentSubtitleDto
 import com.github.learningplatform.data.remote.dto.AgentTaskDto
 import com.github.learningplatform.data.remote.dto.AgentTaskStepDto
+import com.github.learningplatform.data.remote.dto.CourseDto
 import com.github.learningplatform.data.repository.AgentRepository
 import com.github.learningplatform.data.repository.CourseRepository
 import com.github.learningplatform.data.repository.FileRepository
@@ -54,6 +56,15 @@ data class AxingUiState(
     val isThinking: Boolean = false,
     val thinkingLabel: String = "阿星正在整理回答…",
     val showCoursePicker: Boolean = false,
+    /** 选课弹层模式：普通选课 / 视频总结的「课程 → 视频」 */
+    val coursePickerMode: AxingPickerMode = AxingPickerMode.COURSE,
+    /** 非 null 表示已进入该课程的视频列表（视频总结二级页） */
+    val videoPickerCourse: AxingCourse? = null,
+    val videos: List<AxingVideo> = emptyList(),
+    val videosLoading: Boolean = false,
+    val videosError: String? = null,
+    /** 课程详情返回 videoLocked=true：视频列表不展示 */
+    val videosLocked: Boolean = false,
     val courses: List<AxingCourse> = emptyList(),
     val coursesLoading: Boolean = false,
     val coursesError: String? = null,
@@ -71,8 +82,20 @@ data class AxingUiState(
     val sessionId: Long = 0,
     /** 当前会话场景：chat / course / community / sql / ppt / video / act */
     val sessionScene: String = "chat",
+    /**
+     * 社区会话对应的帖子标题。
+     *
+     * 后端会话表没有 postId 字段，这里从首条用户消息
+     * 「我正在看社区帖子《…》。」里解析，仅用于界面提示；
+     * 社区问答的请求仍然靠 sessionId 延续。
+     */
+    val communityPostTitle: String = "",
     /** 从播放页进入时带上当前小节，视频总结 / 字幕要用 */
     val videoId: Long = 0,
+    /** 当前视频所属课程：换课时用它判断是否要清掉旧 videoId */
+    val videoCourseId: Long = 0,
+    /** 从视频列表选中的小节标题；播放页进入时为空 */
+    val videoTitle: String = "",
     val fullscreenDeck: AxingDeck? = null,
     /**
      * 流式回答开关。
@@ -117,7 +140,8 @@ class AxingViewModel @Inject constructor(
     private val agentRepository: AgentRepository,
     private val courseRepository: CourseRepository,
     private val studyRepository: StudyRepository,
-    private val fileRepository: FileRepository
+    private val fileRepository: FileRepository,
+    private val userPreferences: UserPreferences
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(AxingUiState())
@@ -125,6 +149,9 @@ class AxingViewModel @Inject constructor(
 
     private var replyJob: Job? = null
     private var memoryJob: Job? = null
+
+    /** 已购/已加入的课程 ID；null = 还没拉到或拉取失败（此时不显示锁） */
+    private var cachedEnrolledCourseIds: Set<Long>? = null
 
     private fun update(block: (AxingUiState) -> AxingUiState) {
         _state.value = block(_state.value)
@@ -135,7 +162,9 @@ class AxingViewModel @Inject constructor(
      */
     fun initCourse(courseId: Long, courseTitle: String, videoId: Long = 0) {
         var next = _state.value
-        if (videoId > 0 && next.videoId != videoId) next = next.copy(videoId = videoId)
+        if (videoId > 0 && next.videoId != videoId) {
+            next = next.copy(videoId = videoId, videoCourseId = courseId, videoTitle = "")
+        }
         if (courseId > 0 && next.course?.id != courseId) {
             next = next.copy(
                 course = AxingCourse(courseId, courseTitle.ifBlank { "当前课程" }),
@@ -150,19 +179,26 @@ class AxingViewModel @Inject constructor(
     }
 
     /**
-     * 选择能力。课程摘要 / 课程问答依赖课程上下文：
-     * 第一次点选中胶囊，若还没有课程就默认选中课程列表第一条；
-     * **再次点已选中的胶囊**才弹出课程列表，选完课程就按这门课回答。
-     * 取消选中走胶囊上的 ×。
+     * 选择能力。课程摘要 / 课程问答 / 生成 PPT / 视频总结依赖课程上下文：
+     * 第一次点选中胶囊；再次点已选中的胶囊才弹课程列表。
+     *
+     * 视频总结特殊：弹层是「课程 → 视频」两级，选完视频才关闭；
+     * 摘要 / 问答 / PPT 选完课程直接关闭。课程类能力还会默认选第一条课程，
+     * 视频总结不默认选课（它必须落到某一节视频）。取消选中走胶囊上的 ×。
      */
     fun selectCapability(capability: AxingCapability) {
+        if (_state.value.sessionScene == "community") {
+            notify("社区问答只能围绕当前帖子提问，课程能力请从课程进入")
+            return
+        }
         val current = _state.value.capability
         when {
             current != capability -> {
                 update { it.copy(capability = capability) }
-                if (capability.needsCourse) ensureDefaultCourse()
+                if (capability.needsCourse && !capability.needsVideo) ensureDefaultCourse()
             }
-            capability.needsCourse -> openCoursePicker()
+            capability == AxingCapability.VIDEO -> openCoursePicker(AxingPickerMode.VIDEO)
+            capability.needsCourse -> openCoursePicker(AxingPickerMode.COURSE)
             else -> update { it.copy(capability = null) }
         }
     }
@@ -172,8 +208,14 @@ class AxingViewModel @Inject constructor(
     }
 
     fun useSuggestion(suggestion: AxingSuggestion) {
+        // 社区模式没有课程建议；空态本身也不会展示课程建议，这里做防御
+        if (_state.value.sessionScene == "community") return
         update { it.copy(input = suggestion.text, capability = suggestion.capability) }
-        if (suggestion.capability.needsCourse) ensureDefaultCourse()
+        when {
+            // 视频总结必须落到具体视频：直接打开「课程 → 视频」弹层
+            suggestion.capability.needsVideo -> openCoursePicker(AxingPickerMode.VIDEO)
+            suggestion.capability.needsCourse -> ensureDefaultCourse()
+        }
     }
 
     fun consumeNotice() {
@@ -199,13 +241,143 @@ class AxingViewModel @Inject constructor(
 
     // ------------------------------------------------------------ 课程选择
 
-    fun openCoursePicker() {
-        update { it.copy(showCoursePicker = true) }
+    /** 普通选课：课程摘要 / 课程问答 / 生成 PPT / 回答卡上的课程标签 */
+    fun openCoursePicker() = openCoursePicker(AxingPickerMode.COURSE)
+
+    fun openCoursePicker(mode: AxingPickerMode) {
+        update {
+            it.copy(
+                showCoursePicker = true,
+                coursePickerMode = mode,
+                videoPickerCourse = null,
+                videos = emptyList(),
+                videosError = null,
+                videosLocked = false
+            )
+        }
         if (_state.value.courses.isEmpty()) loadCourses()
     }
 
     fun closeCoursePicker() {
-        update { it.copy(showCoursePicker = false) }
+        update {
+            it.copy(
+                showCoursePicker = false,
+                videoPickerCourse = null,
+                videos = emptyList(),
+                videosError = null,
+                videosLocked = false
+            )
+        }
+    }
+
+    /** 视频总结一级页点课程：进入该课程的视频列表 */
+    fun openCourseVideos(course: AxingCourse) {
+        if (course.locked) {
+            notify("《${course.title}》还未购买，购买后才能查看视频列表")
+            return
+        }
+        update {
+            it.copy(
+                videoPickerCourse = course,
+                videos = emptyList(),
+                videosLoading = true,
+                videosError = null,
+                videosLocked = false
+            )
+        }
+        loadVideos(course)
+    }
+
+    /** 视频列表右上角返回：回到课程列表 */
+    fun backToCoursePicker() {
+        update {
+            it.copy(
+                videoPickerCourse = null,
+                videos = emptyList(),
+                videosLoading = false,
+                videosError = null,
+                videosLocked = false
+            )
+        }
+    }
+
+    fun retryVideos() {
+        val course = _state.value.videoPickerCourse ?: return
+        if (_state.value.videosLoading || _state.value.videosLocked) return
+        update { it.copy(videosLoading = true, videosError = null) }
+        loadVideos(course)
+    }
+
+    /**
+     * 拉课程详情里的章节 + 课时作为可选视频。
+     *
+     * 详情接口的 `videoLocked` 是权威锁定态：即使本地 `/course/my` 没拿到，
+     * 也不会把未购买课程的课时列出来。
+     */
+    private fun loadVideos(course: AxingCourse) {
+        viewModelScope.launch {
+            try {
+                val detail = courseRepository.getCourseDetail(course.id)
+                if (detail.videoLocked == true || (detail.videoLocked == null && course.locked)) {
+                    update {
+                        it.copy(
+                            videos = emptyList(),
+                            videosLoading = false,
+                            videosError = null,
+                            videosLocked = true
+                        )
+                    }
+                    return@launch
+                }
+                val items = buildList {
+                    detail.chapters.forEach { chapter ->
+                        chapter.lessons.forEach { lesson ->
+                            add(
+                                AxingVideo(
+                                    id = lesson.lessonId,
+                                    title = lesson.title.ifBlank { "未命名视频" },
+                                    chapter = chapter.title,
+                                    duration = lesson.duration
+                                )
+                            )
+                        }
+                    }
+                    detail.lessons.forEach { lesson ->
+                        add(
+                            AxingVideo(
+                                id = lesson.lessonId,
+                                title = lesson.title.ifBlank { "未命名视频" },
+                                chapter = "",
+                                duration = lesson.duration
+                            )
+                        )
+                    }
+                }.filter { it.id > 0 }.distinctBy { it.id }
+                update { it.copy(videos = items, videosLoading = false, videosError = null) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                update { it.copy(videosLoading = false, videosError = e.readableMessage()) }
+            }
+        }
+    }
+
+    /** 视频总结选了具体小节：课程 + videoId 一起落到上下文 */
+    fun selectVideo(video: AxingVideo) {
+        val course = _state.value.videoPickerCourse ?: return
+        update {
+            it.copy(
+                course = course,
+                videoId = video.id,
+                videoTitle = video.title,
+                videoCourseId = course.id,
+                showCoursePicker = false,
+                videoPickerCourse = null,
+                videos = emptyList(),
+                videosError = null,
+                videosLocked = false
+            )
+        }
     }
 
     fun retryCourses() {
@@ -245,8 +417,18 @@ class AxingViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val result = courseRepository.getCourses(pageNum = page, pageSize = COURSE_PAGE_SIZE)
+                // 课程列表接口不带 per-user 的已购态，额外拿一次「我的课程」做比对；
+                // 取当前用户 ID 用于作者/管理员豁免（与后端 videoLocked 同口径）。
+                val viewerId = runCatching { userPreferences.currentUserId() }
+                    .getOrNull()?.toLongOrNull() ?: 0L
+                val enrolled = loadEnrolledCourseIds()
                 val mapped = result.list.map { course ->
-                    AxingCourse(course.courseId, course.courseName, course.categoryName)
+                    AxingCourse(
+                        id = course.courseId,
+                        title = course.courseName,
+                        subtitle = course.categoryName,
+                        locked = isCourseLocked(course, viewerId, enrolled)
+                    )
                 }
                 update {
                     val merged = if (page <= 1) {
@@ -277,8 +459,88 @@ class AxingViewModel @Inject constructor(
         }
     }
 
+    /**
+     * 当前用户已购/已加入的课程 ID（`GET /api/v1/course/my`）。
+     *
+     * 列表接口没有 `isJoined` / `videoLocked`，只能自己比对这份集合；
+     * 拉取失败返回 null，调用方按「未知」处理，避免把已购课程误标成锁。
+     */
+    private suspend fun loadEnrolledCourseIds(): Set<Long>? {
+        cachedEnrolledCourseIds?.let { return it }
+        return runCatching {
+            val ids = mutableSetOf<Long>()
+            var page = 1
+            while (page <= MY_COURSES_MAX_PAGES) {
+                val result = courseRepository.getMyLearningCourses(pageNum = page, pageSize = 100)
+                ids += result.list.map { it.courseId }
+                if (ids.size >= result.total || result.list.isEmpty()) break
+                page++
+            }
+            ids
+        }.getOrNull()?.also { cachedEnrolledCourseIds = it }
+    }
+
+    /** 与后端 `videoLocked` 同口径：付费未购且不是作者/管理员才显示锁。 */
+    private fun isCourseLocked(
+        course: CourseDto,
+        viewerId: Long,
+        enrolled: Set<Long>?
+    ): Boolean {
+        if (course.price <= 0.0) return false
+        if (viewerId == 1L) return false
+        if (viewerId > 0 && course.authorId == viewerId) return false
+        enrolled ?: return false
+        return course.courseId !in enrolled
+    }
+
     fun selectCourse(course: AxingCourse) {
-        update { it.copy(course = course, showCoursePicker = false) }
+        update {
+            // 换到另一门课时，之前从别的课选中的 videoId 不能继续用
+            val keepVideo = it.videoCourseId == course.id
+            it.copy(
+                course = course,
+                showCoursePicker = false,
+                videoPickerCourse = null,
+                videos = emptyList(),
+                videosError = null,
+                videosLocked = false,
+                videoId = if (keepVideo) it.videoId else 0,
+                videoTitle = if (keepVideo) it.videoTitle else "",
+                videoCourseId = if (keepVideo) it.videoCourseId else 0
+            )
+        }
+    }
+
+    /**
+     * 课程类能力发送前的硬校验。
+     *
+     * - 视频总结：必须已选具体视频；否则直接打开「课程 → 视频」弹层。
+     * - 其余课程类能力：必须有课程上下文且未锁定。
+     *
+     * 这样每次请求都会带未锁定课程的 courseId；视频总结还会带 videoId，
+     * 普通用户没法不选课、直接输入课程名去问未购买的课程。
+     */
+    private fun ensureUnlockedCourse(capability: AxingCapability): Boolean {
+        if (!capability.needsCourse) return true
+        val state = _state.value
+        if (capability.needsVideo && state.videoId <= 0) {
+            notify("请先选择要总结的视频")
+            openCoursePicker(AxingPickerMode.VIDEO)
+            return false
+        }
+        val course = state.course
+        when {
+            course == null -> {
+                notify("请先选择课程后再提问")
+                openCoursePicker()
+                return false
+            }
+            course.locked -> {
+                notify("《${course.title}》还未购买，购买后才能向阿星提问")
+                return false
+            }
+        }
+        return true
     }
 
     /** 追加待发送图片：去重、最多 3 张（后端 `/agent/chat` 同一上限） */
@@ -356,11 +618,37 @@ class AxingViewModel @Inject constructor(
         val time = lastMessageTime.takeIf { it.isNotBlank() }?.let { " · ${shortDate(it)}" }.orEmpty()
         return AxingHistoryItem(
             sessionId = sessionId,
-            title = title.ifBlank { "未命名对话" },
+            title = historyTitle(title, scene),
             meta = sceneLabel(scene) + time,
             scene = scene
         )
     }
+
+    /**
+     * 社区会话的标题是首条消息「我正在看社区帖子《…》。问题」的前 30 字，
+     * 直接展示会变成「我正在看社区帖子《MySQL 索…」。这里只留帖子标题部分。
+     */
+    private fun historyTitle(raw: String, scene: String): String {
+        if (scene != "community") return raw.ifBlank { "未命名对话" }
+        val postTitle = raw
+            .removePrefix("我正在看社区帖子《")
+            .substringBefore("》。")
+            .substringBefore("》")
+            .trim()
+        return postTitle.ifBlank { "社区问答" }
+    }
+
+    /** 从社区会话首条用户消息里还原帖子标题（用于社区模式顶部提示） */
+    private fun communityPostTitleOf(firstUserMessage: String): String =
+        Regex("我正在看社区帖子《(.+?)》")
+            .find(firstUserMessage)
+            ?.groupValues
+            ?.getOrNull(1)
+            .orEmpty()
+
+    /** 去掉社区会话首条消息里的「我正在看社区帖子《…》。」前缀，重新生成时用 */
+    private fun stripCommunityPrefix(text: String): String =
+        text.substringAfter("》。", text).trim().ifBlank { text }
 
     private fun shortDate(value: String): String =
         if (value.length >= 16) value.substring(5, 16) else value
@@ -368,6 +656,7 @@ class AxingViewModel @Inject constructor(
     /** 打开历史会话：按 sessionId 拉真实消息（默认最近 30 条，可向上翻页） */
     fun openHistory(item: AxingHistoryItem) {
         replyJob?.cancel()
+        val community = item.scene == "community"
         update {
             it.copy(
                 messages = emptyList(),
@@ -375,8 +664,15 @@ class AxingViewModel @Inject constructor(
                 images = emptyList(),
                 capability = null,
                 showDrawer = false,
+                showCoursePicker = false,
                 sessionId = item.sessionId,
                 sessionScene = item.scene,
+                // 社区会话与课程上下文互斥：进入社区会话时清掉课程 / 视频 / PPT 上下文
+                course = if (community) null else it.course,
+                videoId = if (community) 0 else it.videoId,
+                videoCourseId = if (community) 0 else it.videoCourseId,
+                videoTitle = if (community) "" else it.videoTitle,
+                communityPostTitle = "",
                 isThinking = true,
                 thinkingLabel = "正在载入历史对话…",
                 streamingText = "",
@@ -392,10 +688,16 @@ class AxingViewModel @Inject constructor(
                 val list = agentRepository.messages(item.sessionId)
                 val actSteps = loadActSteps(list)
                 val ui = list.mapNotNull { message -> message.toUiMessage(item.scene, actSteps) }
+                val postTitle = if (community) {
+                    communityPostTitleOf(list.firstOrNull { it.role == "user" }?.content.orEmpty())
+                } else {
+                    ""
+                }
                 update {
                     it.copy(
                         isThinking = false,
                         messages = ui,
+                        communityPostTitle = postTitle,
                         hasEarlier = list.size >= HISTORY_PAGE_SIZE,
                         firstMessageId = list.firstOrNull()?.messageId ?: 0
                     )
@@ -561,6 +863,7 @@ class AxingViewModel @Inject constructor(
                 showDrawer = false,
                 sessionId = 0,
                 sessionScene = "chat",
+                communityPostTitle = "",
                 hasEarlier = false,
                 firstMessageId = 0
             )
@@ -713,6 +1016,36 @@ class AxingViewModel @Inject constructor(
     fun send() {
         val current = _state.value
         if (current.isThinking) return
+        // 社区模式：只允许文字、只走社区问答；不选课程、不允许图片
+        if (current.sessionScene == "community") {
+            val question = current.input.trim()
+            if (question.isEmpty()) return
+            if (current.images.isNotEmpty()) {
+                notify("社区问答只支持文字提问")
+                return
+            }
+            if (current.sessionId <= 0) {
+                notify("社区会话已失效，请从帖子重新进入")
+                return
+            }
+            update {
+                it.copy(
+                    messages = it.messages + AxingMessage.User(question),
+                    input = "",
+                    images = emptyList(),
+                    capability = null,
+                    isThinking = true,
+                    thinkingLabel = thinkingLabelOf(AxingCapability.COMMUNITY),
+                    streamingText = "",
+                    liveSteps = emptyList(),
+                    liveNote = null,
+                    activeTaskId = 0,
+                    cancelling = false
+                )
+            }
+            dispatch(question, AxingCapability.COMMUNITY, emptyList(), typed = question)
+            return
+        }
         val images = current.images
         // 只点了能力、没有输入时，气泡里补一句可读的话；真正提交的标题类参数仍用 typed
         val typed = current.input.trim()
@@ -724,6 +1057,7 @@ class AxingViewModel @Inject constructor(
             }
         }
         val capability = current.capability ?: inferCapability(text)
+        if (!ensureUnlockedCourse(capability)) return
         update {
             it.copy(
                 messages = it.messages + AxingMessage.User(text, images),
@@ -747,8 +1081,26 @@ class AxingViewModel @Inject constructor(
         if (current.isThinking) return
         val lastUser = current.messages.lastOrNull { it is AxingMessage.User } as? AxingMessage.User
             ?: return
-        val capability = (current.messages.lastOrNull { it is AxingMessage.Assistant }
-            as? AxingMessage.Assistant)?.answer?.capability ?: inferCapability(lastUser.text)
+        val community = current.sessionScene == "community"
+        val capability = if (community) {
+            AxingCapability.COMMUNITY
+        } else {
+            (current.messages.lastOrNull { it is AxingMessage.Assistant }
+                as? AxingMessage.Assistant)?.answer?.capability ?: inferCapability(lastUser.text)
+        }
+        // 执行任务 / 数据查询 / 视频字幕已下线：历史消息仍可查看，但不再重新发起
+        if (!community && (
+                capability == AxingCapability.ACT ||
+                    capability == AxingCapability.DATA ||
+                    capability == AxingCapability.SUBTITLE
+                )
+        ) {
+            notify("「${capability.label}」已下线，无法重新生成")
+            return
+        }
+        if (!community && !ensureUnlockedCourse(capability)) return
+        // 社区会话的首条消息带着「我正在看社区帖子《…》。」前缀，重问时去掉前缀再提交
+        val question = if (community) stripCommunityPrefix(lastUser.text) else lastUser.text
         replyJob?.cancel()
         update {
             it.copy(
@@ -763,13 +1115,21 @@ class AxingViewModel @Inject constructor(
                 activeTaskId = 0
             )
         }
-        dispatch(lastUser.text, capability, lastUser.images, typed = lastUser.text, retry = true)
+        dispatch(question, capability, lastUser.images, typed = question, retry = true)
     }
 
     /** 回答卡上的「做成 PPT」：用当前课程生成，不需要用户再输入 */
     fun makePpt() {
         if (_state.value.isThinking) return
+        if (_state.value.sessionScene == "community") {
+            notify("社区问答不支持生成 PPT，请到课程问答里使用")
+            return
+        }
         val course = _state.value.course
+        if (course?.locked == true) {
+            notify("《${course.title}》还未购买，购买后才能生成 PPT")
+            return
+        }
         val text = course?.let { "《${it.title}》课程汇报" } ?: "课程学习总结"
         update {
             it.copy(
@@ -818,6 +1178,10 @@ class AxingViewModel @Inject constructor(
         retry: Boolean = false
     ) {
         launchAnswer {
+            if (capability == AxingCapability.COMMUNITY) {
+                answerCommunity(text)
+                return@launchAnswer
+            }
             if (images.isNotEmpty()) {
                 // 带图提问统一走课程问答：流式也支持图片（后端 /chat/stream 收 imageUrls）
                 answerChat(text, AxingCapability.QA, images)
@@ -834,6 +1198,7 @@ class AxingViewModel @Inject constructor(
                 AxingCapability.VIDEO -> answerVideo()
                 AxingCapability.PPT -> answerPpt(typed.ifBlank { text })
                 AxingCapability.STUDY -> answerStudy()
+                AxingCapability.COMMUNITY -> answerCommunity(text)
                 AxingCapability.SUMMARY, AxingCapability.QA -> answerChat(text, capability, emptyList())
             }
         }
@@ -882,6 +1247,7 @@ class AxingViewModel @Inject constructor(
         AxingCapability.ACT -> "阿星正在执行任务…"
         AxingCapability.DATA -> "正在查询数据…"
         AxingCapability.SUBTITLE -> "正在转写字幕…"
+        AxingCapability.COMMUNITY -> "阿星正在检索社区帖子…"
         AxingCapability.SUMMARY, AxingCapability.QA -> "阿星正在整理回答…"
     }
 
@@ -954,6 +1320,40 @@ class AxingViewModel @Inject constructor(
                     result.refs.any { it.isPost } -> "来源：社区帖子检索"
                     else -> "来源：课程知识库检索"
                 }
+            )
+        )
+    }
+
+    /**
+     * 社区问答：只走 `/agent/community/ask`，用 sessionId 延续同一个社区会话。
+     *
+     * 与课程问答共用同一套会话 / 历史 / 长期记忆，但不带 courseId、
+     * 不出现课程能力，也不生成 PPT。
+     */
+    private suspend fun answerCommunity(text: String) {
+        val sessionId = continuationId("community")
+        val result = agentRepository.communityAsk(question = text, sessionId = sessionId)
+        if (result.answer.isBlank() && result.refs.isEmpty()) {
+            throw ApiException(-1, "阿星没有返回内容，请换个问法再试")
+        }
+        update {
+            it.copy(
+                sessionId = result.sessionId.takeIf { id -> id > 0 } ?: it.sessionId,
+                sessionScene = "community",
+                streamingText = ""
+            )
+        }
+        val blocks = buildList {
+            if (result.answer.isNotBlank()) add(AxingBlock.Paragraph(result.answer))
+            addRefBlocks(result.refs)
+        }
+        pushAnswer(
+            AxingAnswer(
+                capability = AxingCapability.COMMUNITY,
+                course = null,
+                heading = null,
+                blocks = blocks,
+                caption = if (result.refs.isNotEmpty()) "来源：社区帖子检索" else null
             )
         )
     }
@@ -1293,7 +1693,8 @@ class AxingViewModel @Inject constructor(
             if (next == cleaned) break
             cleaned = next
         }
-        val title = cleaned.takeIf { it.isNotBlank() && it.length <= 100 }
+        val genericTopic = cleaned in PPT_GENERIC_TOPICS
+        val title = cleaned.takeIf { it.isNotBlank() && it.length <= 100 && !genericTopic }
             ?: course?.title?.takeIf { it.isNotBlank() }?.let { "《$it》课程汇报" }
             ?: "课程学习总结"
         val start = agentRepository.startPpt(
@@ -1355,7 +1756,8 @@ class AxingViewModel @Inject constructor(
         actSteps: Map<Long, List<AgentTaskStepDto>> = emptyMap()
     ): AxingMessage? = when (role) {
         "user" -> AxingMessage.User(
-            text = content,
+            // 社区会话首条消息带着「我正在看社区帖子《…》。」前缀，气泡里只展示真正的问题
+            text = if (scene == "community") stripCommunityPrefix(content) else content,
             images = images
         )
         "assistant" -> AxingMessage.Assistant(
@@ -1377,7 +1779,7 @@ class AxingViewModel @Inject constructor(
                 taskType == AgentTaskDto.TYPE_VIDEO_SUBTITLE || scene == "video" -> AxingCapability.VIDEO
             taskType == AgentTaskDto.TYPE_ACT || scene == "act" -> AxingCapability.ACT
             scene == "sql" || contentType == "table" -> AxingCapability.DATA
-            scene == "community" -> AxingCapability.QA
+            scene == "community" -> AxingCapability.COMMUNITY
             else -> AxingCapability.QA
         }
 
@@ -1790,6 +2192,9 @@ class AxingViewModel @Inject constructor(
         /** 课程选择弹层一页 30 门，滑到底再取下一页（后端 pageSize 上限 100） */
         const val COURSE_PAGE_SIZE = 30
 
+        /** 「我的课程」最多翻 5 页（500 门）用于课程列表的锁标，避免异常数据死循环 */
+        const val MY_COURSES_MAX_PAGES = 5
+
         /** 表格消息后端只存前 20 行 */
         const val TABLE_PREVIEW_ROWS = 20
 
@@ -1809,5 +2214,11 @@ class AxingViewModel @Inject constructor(
 
         /** 主题尾部的连接词与标点，如「…这门课并」剥掉尾巴后残留的「并」 */
         val PPT_TAIL = Regex("(并|并且|且|和|以及|然后|再|、|，|。|；|：)\\s*$")
+
+        /** 「总结这门课」这类没有具体主题的说法：生成 PPT 时改用当前课程标题 */
+        val PPT_GENERIC_TOPICS = setOf(
+            "这门课", "这门课程", "课程", "本课程", "当前课程",
+            "总结这门课", "总结课程", "课程总结", "课程汇报"
+        )
     }
 }

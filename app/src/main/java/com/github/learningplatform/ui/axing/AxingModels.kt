@@ -15,24 +15,50 @@ import com.github.learningplatform.ui.theme.Primary
 
 enum class AxingCapability(
     val label: String,
-    /** 需要课程上下文：点这类胶囊时先弹出课程列表，默认选进入时带过来的那门课 */
-    val needsCourse: Boolean = false
+    /** 需要课程上下文：再次点胶囊弹课程列表，发送前要求课程未锁定 */
+    val needsCourse: Boolean = false,
+    /** 还需要具体视频：视频总结先选课程，再选该课程的视频 */
+    val needsVideo: Boolean = false,
+    /** 必须先输入问题（课程问答/摘要）；视频总结、生成 PPT 可以只选能力直接发 */
+    val needsQuestion: Boolean = false
 ) {
-    SUMMARY("课程摘要", needsCourse = true),
-    QA("课程问答", needsCourse = true),
-    VIDEO("视频总结"),
-    PPT("生成 PPT"),
+    SUMMARY("课程摘要", needsCourse = true, needsQuestion = true),
+    QA("课程问答", needsCourse = true, needsQuestion = true),
+    VIDEO("视频总结", needsCourse = true, needsVideo = true),
+    PPT("生成 PPT", needsCourse = true),
     STUDY("学习数据"),
     ACT("执行任务"),
     DATA("数据查询"),
-    SUBTITLE("视频字幕")
+    SUBTITLE("视频字幕"),
+
+    /**
+     * 社区问答：只从帖子详情进入，只能围绕当前帖子提问。
+     *
+     * 它不出现在输入栏的课程能力胶囊里（[AxingInputCapabilities]），
+     * 也不会被 [inferCapability] 猜出来；只有 [AxingUiState.sessionScene] 为
+     * `community` 时才会被显式使用。
+     */
+    COMMUNITY("社区问答", needsQuestion = true)
 }
+
+/** 选课弹层的两种模式：普通选课 / 视频总结的「课程 → 视频」两级选择 */
+enum class AxingPickerMode { COURSE, VIDEO }
 
 /** 课程上下文：id 传给 `/agent/chat` 的 courseId，subtitle 仅用于选择弹层 */
 data class AxingCourse(
     val id: Long,
     val title: String,
-    val subtitle: String = ""
+    val subtitle: String = "",
+    /** 付费且未购买（且不是作者/管理员）：列表右侧显示锁 */
+    val locked: Boolean = false
+)
+
+/** 视频总结可选的一节视频 */
+data class AxingVideo(
+    val id: Long,
+    val title: String,
+    val chapter: String = "",
+    val duration: Int = 0
 )
 
 data class AxingSuggestion(
@@ -45,8 +71,18 @@ data class AxingSuggestion(
 val AxingSuggestions = listOf(
     AxingSuggestion("总结一门课，列出重点", AxingCapability.SUMMARY, AxingIcons.Summarize, Color(0xFF3677EF)),
     AxingSuggestion("这条视频讲了什么？", AxingCapability.VIDEO, AxingIcons.VideoSummary, AccentTeal),
-    AxingSuggestion("帮我总结这门课并做成一份 PPT", AxingCapability.ACT, AxingIcons.Act, Color(0xFF7A5AF8)),
-    AxingSuggestion("平台一共有多少门课程？", AxingCapability.DATA, AxingIcons.Table, Color(0xFF22A9B8))
+    AxingSuggestion(
+        "帮我总结这门课并做成一份 PPT",
+        AxingCapability.PPT,
+        AxingIcons.Slideshow,
+        Color(0xFF2E9FD4)
+    ),
+    AxingSuggestion(
+        "这门课的重点、难点和学习路线是什么？",
+        AxingCapability.QA,
+        AxingIcons.PostAsk,
+        Primary
+    )
 )
 
 /** 历史会话：sessionId 用来拉消息，scene 区分课程 / 社区 / 执行任务等场景 */
@@ -212,17 +248,11 @@ sealed interface AxingPostMessage {
     data class Error(val text: String) : AxingPostMessage
 }
 
-/** 没选能力时按关键词猜一个，猜不到就走课程问答 */
+/** 没选能力时按关键词猜一个，猜不到就走课程问答。执行任务 / 数据查询 / 视频字幕已下线，不再推断。 */
 fun inferCapability(text: String): AxingCapability = when {
     text.contains("PPT", ignoreCase = true) || text.contains("幻灯片") -> AxingCapability.PPT
-    text.contains("字幕") -> AxingCapability.SUBTITLE
     text.contains("视频") -> AxingCapability.VIDEO
     text.contains("多久") || text.contains("7 天") || text.contains("学了") -> AxingCapability.STUDY
-    text.contains("多少") || text.contains("统计") || text.contains("人数") ||
-        text.contains("排名") -> AxingCapability.DATA
-    text.contains("帮我") && (text.contains("并") || text.contains("然后") ||
-        text.contains("顺便")) -> AxingCapability.ACT
-    text.contains("执行") || text.contains("规划") -> AxingCapability.ACT
     text.contains("总结") || text.contains("重点") -> AxingCapability.SUMMARY
     else -> AxingCapability.QA
 }
@@ -241,4 +271,5 @@ fun capabilityIcon(capability: AxingCapability): Pair<ImageVector, Color> = when
     AxingCapability.ACT -> AxingIcons.Act to Color(0xFF7A5AF8)
     AxingCapability.DATA -> AxingIcons.Table to Color(0xFF1D9B8F)
     AxingCapability.SUBTITLE -> AxingIcons.Subtitle to Color(0xFFB4671F)
+    AxingCapability.COMMUNITY -> AxingIcons.PostAsk to Primary
 }
