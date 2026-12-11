@@ -85,6 +85,17 @@ class MyOrdersViewModel @Inject constructor(
                     ?: order.payBatchNo
                 if (batchNo.isNotBlank()) {
                     val result = courseRepository.payCourseCart(batchNo)
+                    // 已购课程不能留在购物车：后端支付不清购物车，客户端按批次收集课程主动移除。
+                    // 支付返回的 orders 偶尔不回 courseId，用列表里同批次的订单补齐。
+                    courseRepository.removeCoursesFromCart(
+                        (
+                            listOf(order.courseId) +
+                                result.orders.map { it.courseId } +
+                                _uiState.value.courseOrders
+                                    .filter { it.payBatchNo == batchNo }
+                                    .map { it.courseId }
+                            ).filter { it > 0 }.distinct()
+                    )
                     _uiState.update {
                         it.copy(
                             courseActionOrderId = null,
@@ -93,6 +104,8 @@ class MyOrdersViewModel @Inject constructor(
                     }
                 } else {
                     courseRepository.payCourseOrder(order.orderId)
+                    // 单课旧订单同理：支付成功后把课程移出购物车
+                    courseRepository.removeCoursesFromCart(listOf(order.courseId))
                     _uiState.update {
                         it.copy(courseActionOrderId = null, courseMessage = "支付成功")
                     }

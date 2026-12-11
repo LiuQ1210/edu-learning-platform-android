@@ -2,6 +2,7 @@ package com.github.learningplatform.ui.checkin
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.github.learningplatform.data.local.PointsBalanceStore
 import com.github.learningplatform.data.local.TaskCenterStore
 import com.github.learningplatform.data.remote.dto.DailySignStatusDto
 import com.github.learningplatform.data.repository.CheckinRepository
@@ -35,11 +36,20 @@ data class DailySignUiState(
 @HiltViewModel
 class CheckinViewModel @Inject constructor(
     private val checkinRepository: CheckinRepository,
-    private val taskCenterStore: TaskCenterStore
+    private val taskCenterStore: TaskCenterStore,
+    private val pointsBalanceStore: PointsBalanceStore
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(DailySignUiState())
     val uiState: StateFlow<DailySignUiState> = _uiState.asStateFlow()
+
+    /**
+     * 实时积分余额（与商城 / 兑换页共用）。
+     *
+     * 兑换成功、看完广告等场景会直接更新这个值，任务中心无需等下一次
+     * `/checkin/status` 返回就能看到新余额。
+     */
+    val balance: StateFlow<Int?> = pointsBalanceStore.balance
 
     /** 今日任务进度（签到 + 课程视频 + 帖子 + 广告；签到和广告不占内容类 50 分额度） */
     val taskProgress: StateFlow<DailyTaskProgress> = taskCenterStore.progress.stateIn(
@@ -139,6 +149,10 @@ class CheckinViewModel @Inject constructor(
                         res.awardedPoints,
                         res.todayAdLimit
                     )
+                }
+                // 广告奖励只返回本次得分，不返回余额；补拉账户接口同步顶部积分
+                if (res.awardedPoints > 0) {
+                    runCatching { checkinRepository.getAccount() }
                 }
                 val message = when {
                     res.awardedPoints > 0 -> "广告观看完成，+${res.awardedPoints} 积分"

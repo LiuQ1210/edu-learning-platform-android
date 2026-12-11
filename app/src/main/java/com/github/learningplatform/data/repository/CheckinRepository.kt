@@ -8,6 +8,7 @@ import com.github.learningplatform.core.network.okBody
 import com.github.learningplatform.core.network.okTable
 import com.github.learningplatform.core.network.payload
 import com.github.learningplatform.core.network.str
+import com.github.learningplatform.data.local.PointsBalanceStore
 import com.github.learningplatform.data.remote.CheckinApi
 import com.github.learningplatform.data.remote.PointsApi
 import com.github.learningplatform.data.remote.dto.AdRewardResultDto
@@ -37,15 +38,18 @@ import javax.inject.Singleton
 @Singleton
 class CheckinRepository @Inject constructor(
     private val checkinApi: CheckinApi,
-    private val pointsApi: PointsApi
+    private val pointsApi: PointsApi,
+    private val pointsBalanceStore: PointsBalanceStore
 ) {
 
     suspend fun getStatus(): DailySignStatusDto {
         val d = checkinApi.getStatus().okBody().payload()
+        val balance = d.int("balance")
+        pointsBalanceStore.update(balance)
         return DailySignStatusDto(
             signedToday = d.bool("signedToday"),
             continuousDays = d.int("continuousDays"),
-            points = d.int("balance"),
+            points = balance,
             totalSigns = d.int("totalDays"),
             todayPoints = d.int("todayPoints")
         )
@@ -53,6 +57,7 @@ class CheckinRepository @Inject constructor(
 
     suspend fun sign(): DailySignResultDto {
         val d = checkinApi.sign().okBody().payload()
+        pointsBalanceStore.update(d.int("balance"))
         return DailySignResultDto(
             success = true,
             message = "签到成功，+" + d.int("points") + " 积分",
@@ -108,11 +113,13 @@ class CheckinRepository @Inject constructor(
     /**
      * 积分账户：余额（`GET /api/v1/points/account`）。
      *
-     * 任务中心总积分目前仍取 `/checkin/status` 的 `balance`，这里保留账户接口备用。
+     * 商城 / 兑换确认页进入时用它校准余额，避免路由里的旧快照长期不更新。
      */
     suspend fun getAccount(): PointsAccountDto {
         val d = pointsApi.getAccount().okBody().payload()
-        return PointsAccountDto(balance = d.int("balance"))
+        val balance = d.int("balance")
+        pointsBalanceStore.update(balance)
+        return PointsAccountDto(balance = balance)
     }
 
     /**
@@ -139,6 +146,8 @@ class CheckinRepository @Inject constructor(
                 createTime = it.str("createTime")
             )
         }
+        // 明细按时间倒序，第一条的 balance 就是当前余额
+        list.firstOrNull()?.let { pointsBalanceStore.update(it.balance) }
         return PageData(total = table.total, list = list)
     }
 

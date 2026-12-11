@@ -6,6 +6,7 @@ import com.github.learningplatform.core.network.okBody
 import com.github.learningplatform.core.network.okTable
 import com.github.learningplatform.core.network.payload
 import com.github.learningplatform.core.network.str
+import com.github.learningplatform.data.local.PointsBalanceStore
 import com.github.learningplatform.data.remote.ShopApi
 import com.github.learningplatform.data.remote.dto.ExchangeResultDto
 import com.github.learningplatform.data.remote.dto.PageData
@@ -22,7 +23,8 @@ import javax.inject.Singleton
  */
 @Singleton
 class ShopRepository @Inject constructor(
-    private val shopApi: ShopApi
+    private val shopApi: ShopApi,
+    private val pointsBalanceStore: PointsBalanceStore
 ) {
 
     /** 商品列表（可按分类、关键词搜索，分页） */
@@ -52,10 +54,10 @@ class ShopRepository @Inject constructor(
         }
     }
 
-    /** 兑换商品；返回兑换码、消耗积分与兑换后余额 */
+    /** 兑换商品；返回兑换码、消耗积分与兑换后余额，并立即回写余额单例 */
     suspend fun exchange(productId: Long): ExchangeResultDto {
         val body = shopApi.exchange(productId.toString()).okBody().payload()
-        return ExchangeResultDto(
+        val result = ExchangeResultDto(
             orderId = body.long("orderId"),
             redemptionCode = body.str("redemptionCode"),
             productId = body.long("productId"),
@@ -63,6 +65,9 @@ class ShopRepository @Inject constructor(
             pointsCost = body.int("pointsCost"),
             balance = body.int("balance")
         )
+        // 兑换成功后的余额以服务端回包为准：商城 / 兑换页 / 任务中心共用这个值
+        pointsBalanceStore.update(result.balance)
+        return result
     }
 
     /** 我的兑换记录（后端只返回当前登录用户） */
