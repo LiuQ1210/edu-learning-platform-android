@@ -37,14 +37,8 @@ class RegisterViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(RegisterUiState())
     val uiState: StateFlow<RegisterUiState> = _uiState.asStateFlow()
 
-    init {
-        // 与登录页共享同一个协议同意标记：持续观察，任一页面勾选/取消后两页状态实时一致
-        viewModelScope.launch {
-            userPreferences.agreementAgreed.collect { agreed ->
-                _uiState.value = _uiState.value.copy(agreed = agreed)
-            }
-        }
-    }
+    // 注册页不继承「上次已同意」的持久化状态：法律合规要求每次注册都由用户
+    // 主动勾选一次协议。勾选结果只在注册成功后写入 DataStore，供登录页复用。
 
     fun onUsernameChange(value: String) {
         _uiState.value = _uiState.value.copy(username = value, usernameError = null, error = null)
@@ -60,7 +54,6 @@ class RegisterViewModel @Inject constructor(
 
     fun onAgreedChange(value: Boolean) {
         _uiState.value = _uiState.value.copy(agreed = value, agreementError = null)
-        viewModelScope.launch { runCatching { userPreferences.setAgreed(value) } }
     }
 
     fun register() {
@@ -74,6 +67,10 @@ class RegisterViewModel @Inject constructor(
             }
             state.password.length < 6 -> {
                 _uiState.value = state.copy(passwordError = "密码至少 6 位")
+                return
+            }
+            state.password.length > 20 -> {
+                _uiState.value = state.copy(passwordError = "密码不能超过 20 位")
                 return
             }
             state.password != state.confirmPassword -> {
@@ -94,6 +91,8 @@ class RegisterViewModel @Inject constructor(
                     password = state.password,
                     confirmPassword = state.confirmPassword
                 )
+                // 注册成功才记录协议同意，作为该用户后续登录页的默认勾选状态
+                runCatching { userPreferences.setAgreed(true) }
                 _uiState.value = _uiState.value.copy(isLoading = false, registerSuccess = true)
             } catch (e: CancellationException) {
                 throw e

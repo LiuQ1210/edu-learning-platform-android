@@ -32,7 +32,8 @@ import com.github.learningplatform.ui.theme.TextSecondary
  * 注册页（【登录注册联调】按若依 RegisterDTO 适配）。
  *
  * 若依注册无短信/邮箱验证码通道，账号为 username（用户名/手机号）。
- * 协议勾选与登录页共享同一持久化标记：任一页面勾选过，另一页默认已勾选。
+ * 协议勾选必须由用户在本次注册中主动勾选：注册页不继承持久化同意状态，
+ * 未勾选时点击「注册」会被 [RegisterViewModel.register] 拦下并提示。
  */
 @Composable
 fun RegisterScreen(
@@ -78,7 +79,7 @@ fun RegisterScreen(
         AuthField(
             value = uiState.password,
             onValueChange = viewModel::onPasswordChange,
-            placeholder = "密码（6-20 位，含字母和数字）",
+            placeholder = "密码（6-20 位）",
             icon = NavIcons.Lock,
             isPassword = true,
             isError = uiState.passwordError != null,
@@ -97,7 +98,7 @@ fun RegisterScreen(
         )
         Spacer(Modifier.height(12.dp))
 
-        // 协议勾选：与登录页共享同一持久化标记，未勾选不允许注册
+        // 协议勾选：注册页每次都要求主动勾选，未勾选不允许注册
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()
