@@ -2,6 +2,7 @@ package com.github.learningplatform.data.repository
 
 import com.github.learningplatform.core.network.ApiException
 import com.github.learningplatform.core.network.int
+import com.github.learningplatform.core.network.listOf as jsonListOf
 import com.github.learningplatform.core.network.long
 import com.github.learningplatform.core.network.okBody
 import com.github.learningplatform.core.network.okTable
@@ -17,7 +18,6 @@ import com.github.learningplatform.data.remote.dto.CreateArticleResponse
 import com.github.learningplatform.data.remote.dto.PageData
 import com.github.learningplatform.data.remote.dto.PostStatus
 import com.github.learningplatform.data.remote.dto.PublishArticleRequest
-import com.github.learningplatform.data.remote.dto.ReportRequest
 import com.github.learningplatform.data.remote.dto.TopicDetailDto
 import com.github.learningplatform.data.remote.dto.UpdateArticleRequest
 import kotlinx.serialization.json.JsonObject
@@ -27,9 +27,9 @@ import javax.inject.Singleton
 /**
  * 社区文章仓库。
  *
- * 已与后端对齐：文章列表流 / 详情 / 我的发布 / 发布 / 删除（后端 post 系列，字段名是 postId/postTitle）；
- * 话题字典与话题详情走 topic 系列。
- * 后端尚未提供：编辑、撤回、举报。
+ * 已与后端对齐：文章列表流 / 详情 / 我的发布 / 发布 / 编辑 / 删除
+ * （后端 post 系列，字段名是 postId/postTitle）；话题字典与话题详情走 topic 系列。
+ * 后端尚未提供：撤回；举报已拆到 ReportRepository。
  */
 @Singleton
 class ArticleRepository @Inject constructor(
@@ -99,9 +99,18 @@ class ArticleRepository @Inject constructor(
         )
     }
 
-    /** 编辑：后端没有 post/edit 接口，明确报错而不是假装成功 */
-    suspend fun updateArticle(articleId: Long, request: UpdateArticleRequest) {
-        throw ApiException(-1, "后端暂不支持编辑文章")
+    /**
+     * 编辑文章（后端 `POST /api/v1/post/edit`）。
+     *
+     * 普通用户保存后服务端会重新置为「3 待审核」，响应里的 status 即保存后的状态；
+     * 已发布文章因此不会绕过审核直接生效。
+     */
+    suspend fun updateArticle(request: UpdateArticleRequest): CreateArticleResponse {
+        val body = articleApi.updateArticle(request).okBody().payload()
+        return CreateArticleResponse(
+            articleId = body.long("postId"),
+            status = body.str("status").toIntOrNull() ?: PostStatus.PENDING
+        )
     }
 
     suspend fun deleteArticle(articleId: Long) {
@@ -119,8 +128,7 @@ class ArticleRepository @Inject constructor(
         return PageData(total = table.total, list = list)
     }
 
-    /** 撤回为草稿：后端未提供 */
-    suspend fun withdrawArticle(articleId: Long) = Unit
+    // 撤回为草稿 / 文章举报：后端未提供接口，按“不实现”处理，相关入口已从 UI 移除。
 
     /** 话题字典（后端 GET /api/v1/topic/list），复用标签 DTO 展示在发帖选择器 */
     suspend fun getTags(): List<ArticleTagDto> {
@@ -145,8 +153,6 @@ class ArticleRepository @Inject constructor(
         )
     }
 
-    /** 举报：后端未提供 */
-    suspend fun reportArticle(articleId: Long, request: ReportRequest) = Unit
 }
 
 private fun JsonObject.toArticle(): ArticleDto = ArticleDto(
@@ -173,6 +179,8 @@ private fun JsonObject.toArticleDetail(): ArticleDetailDto = ArticleDetailDto(
     articleId = long("postId"),
     title = str("postTitle"),
     summary = str("summary"),
+    // 后端 status 是字符串："0"已发布 "1"草稿 "2"已下架 "3"待审核
+    status = str("status").toIntOrNull() ?: PostStatus.PUBLISHED,
     content = str("content"),
     coverUrl = str("coverUrl"),
     authorId = long("userId"),
@@ -180,6 +188,14 @@ private fun JsonObject.toArticleDetail(): ArticleDetailDto = ArticleDetailDto(
     authorAvatar = str("avatar").ifBlank { str("userAvatar") },
     categoryId = long("categoryId"),
     categoryName = str("categoryName"),
+    // 详情里的 topics 就是发帖时选择的话题，编辑页据此回填已选项
+    topics = jsonListOf("topics").mapNotNull { it as? JsonObject }.map {
+        ArticleTagDto(
+            tagId = it.long("topicId"),
+            name = it.str("topicName"),
+            useCount = it.int("postCount")
+        )
+    },
     viewCount = int("viewCount"),
     likeCount = int("likeCount"),
     commentCount = int("commentCount"),
