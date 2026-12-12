@@ -106,6 +106,9 @@ class CourseCheckoutViewModel @Inject constructor(
                     _uiState.value = _uiState.value.copy(pendingBatchNo = batchNo)
                 }
                 val paid = courseRepository.payCourseCart(batchNo)
+                // 后端支付只发课程权益、不保证清购物车，这里主动把已购课程移出，
+                // 否则点「完成」返回购物车还会看到刚买过的课。
+                courseRepository.removeCoursesFromCart(courseIds)
                 _uiState.value = _uiState.value.copy(
                     paying = false,
                     pendingBatchNo = "",

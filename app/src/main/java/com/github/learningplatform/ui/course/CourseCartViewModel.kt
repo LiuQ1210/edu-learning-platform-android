@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.learningplatform.data.repository.CourseRepository
 import com.github.learningplatform.domain.model.CourseCart
+import com.github.learningplatform.domain.model.withoutOwnedItems
 import com.github.learningplatform.ui.readableMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -49,14 +50,21 @@ class CourseCartViewModel @Inject constructor(
             )
             try {
                 val cart = courseRepository.getCourseCart()
-                val validIds = cart.items.filter { it.valid }.map { it.courseId }.toSet()
+                // 已购/本人发布的课程不该再出现在购物车：后端支付后不保证清理，
+                // 这里先本地过滤掉，避免「付完钱课程还在车里」，再尽力同步删除服务端条目。
+                val visibleCart = cart.withoutOwnedItems()
+                val ownedIds = cart.items.filter { it.isOwned }.map { it.courseId }
+                val validIds = visibleCart.items.filter { it.valid }.map { it.courseId }.toSet()
                 _uiState.value = _uiState.value.copy(
                     loading = false,
                     refreshing = false,
-                    cart = cart,
+                    cart = visibleCart,
                     // 刷新后只保留仍然有效的勾选
                     selected = _uiState.value.selected intersect validIds
                 )
+                if (ownedIds.isNotEmpty()) {
+                    courseRepository.removeCoursesFromCart(ownedIds)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {

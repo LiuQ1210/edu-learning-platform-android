@@ -86,6 +86,9 @@ import com.github.learningplatform.ui.theme.TextSecondary
  * 构造带 size 的 ImageRequest，让 Coil 按目标尺寸采样解码（inSampleSize），
  * 而不是整张原图解码后再缩小 —— 列表滚动时内存占用与解码开销显著下降。
  * 布局完成前尺寸为 0，此时按原尺寸加载，不阻塞首帧；布局一到位自动切换到裁剪尺寸。
+ *
+ * 【封面兜底】占位图始终铺在底层：url 为空、加载中或加载失败时都能看到统一的
+ * 品牌浅底 + 图片图标，不再出现纯灰块；加载成功后 AsyncImage 覆盖占位图。
  */
 @Composable
 fun NetImage(
@@ -101,8 +104,16 @@ fun NetImage(
         modifier = modifier
             .onSizeChanged { targetSize = it }
             .clip(RoundedCornerShape(radius))
-            .background(Divider)
+            // 用主题 surfaceVariant，而不是固定灰：深色模式下不会亮成一块白灰
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center
     ) {
+        Icon(
+            imageVector = NavIcons.Image,
+            contentDescription = "暂无封面",
+            tint = TextHint.copy(alpha = 0.65f),
+            modifier = Modifier.size(24.dp)
+        )
         if (url.isNotBlank()) {
             // 后端可能回相对路径（/profile/upload/xxx.jpg），Coil 不认，先补全成绝对地址
             val resolved = ImageUrl.resolve(url)

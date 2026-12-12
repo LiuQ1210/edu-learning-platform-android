@@ -19,6 +19,19 @@ data class CourseCartItem(
             "ALREADY_ENROLLED" -> "已拥有"
             else -> "暂不可购买"
         }
+
+    /**
+     * 已拥有 / 本人发布的课程。
+     *
+     * 这类课程已经买不到了，留在购物车只会在支付后造成「付完钱课程还在车里」，
+     * 所以购物车加载时会被 [withoutOwnedItems] 过滤并从服务端尽力移除。
+     */
+    val isOwned: Boolean
+        get() = invalidReason.uppercase() in OWNED_REASONS
+
+    private companion object {
+        val OWNED_REASONS = setOf("ALREADY_ENROLLED", "OWNED_BY_SELF")
+    }
 }
 
 /** 购物车列表。 */
@@ -29,6 +42,23 @@ data class CourseCart(
     val totalAmount: Double = 0.0
 ) {
     val hasValidItem: Boolean get() = items.any { it.valid }
+}
+
+/**
+ * 去掉 [CourseCartItem.isOwned] 的条目。
+ *
+ * 后端在 `cart/mock-pay` 之后只给用户发权益，并不保证把课程从购物车清掉，
+ * 所以支付完成回到购物车时还能看到刚买过的课。这里在展示侧统一过滤，
+ * 调用方再按返回的课程 ID 尽力调用 `cart/remove` 同步服务端。
+ */
+fun CourseCart.withoutOwnedItems(): CourseCart {
+    if (items.none { it.isOwned }) return this
+    val kept = items.filterNot { it.isOwned }
+    return copy(
+        items = kept,
+        count = kept.size,
+        validCount = kept.count { it.valid }
+    )
 }
 
 /** 批量结算里的一门课订单。 */

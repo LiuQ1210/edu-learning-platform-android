@@ -96,7 +96,8 @@ class HomeViewModel @Inject constructor(
         loadCategories()
         loadBanners()
         loadCourses(reset = true)
-        loadMyCourses()
+        // 「已加入」集合不放这里：HomeScreen 每次回到 RESUMED 都会拉一次
+        // （首次进入也算），这里再拉会和它撞成两条并发请求。
     }
 
     /**
@@ -118,7 +119,8 @@ class HomeViewModel @Inject constructor(
      * 已购/已加入的课程 ID（`/api/v1/course/my`）。
      *
      * 列表接口的 `isJoined` 目前恒为 null，卡片只能自己比对这份集合；
-     * 下单成功返回首页时也要重拉一次，否则卡片还挂着价格。
+     * 由 HomeScreen 在每次进入 RESUMED 时调用（首次进入、从详情/购买页返回），
+     * 否则刚加入的课卡片还挂着价格或「免费」。
      * 失败静默：拿不到就按「未加入」展示价格，不影响首页浏览。
      */
     fun loadMyCourses() {

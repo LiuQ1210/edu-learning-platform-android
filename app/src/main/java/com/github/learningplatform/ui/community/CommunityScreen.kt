@@ -25,11 +25,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -101,6 +103,12 @@ fun CommunityScreen(
             ) {
                 val nativeSlot = TakuAds.config.communityNative
                 val nativePosition = nativeSlot?.policy?.position?.coerceAtLeast(1) ?: 3
+                // 进页面就预取，否则广告 item 在第 4 条之后，用户滑到才开始请求，必然慢。
+                val context = LocalContext.current
+                LaunchedEffect(nativeSlot?.takuPlacementId) {
+                    val slot = nativeSlot ?: return@LaunchedEffect
+                    TakuAds.prefetchNative(context, slot.takuPlacementId, slot.policy.heightDp)
+                }
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()

@@ -1,5 +1,8 @@
 package com.github.learningplatform.ui.theme
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
@@ -10,9 +13,12 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 
 /**
  * App 内当前是否深色模式。
@@ -145,6 +151,20 @@ fun LearnPlatformTheme(
         else -> LightColorScheme
     }
 
+    // 状态栏 / 导航栏图标明暗必须跟着 App 自己的主题走。
+    // enableEdgeToEdge() 的自动样式依据的是系统深色模式：用户在设置里选了深色、
+    // 系统仍是浅色时，状态栏图标会保持深色，落在深色背景上几乎看不清。
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = view.context.findActivity()?.window ?: return@SideEffect
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = !darkTheme
+                isAppearanceLightNavigationBars = !darkTheme
+            }
+        }
+    }
+
     MaterialTheme(
         colorScheme = colorScheme,
         typography = Typography(),
@@ -153,4 +173,11 @@ fun LearnPlatformTheme(
             content()
         }
     }
+}
+
+/** ComposeView 的 context 可能包了 ContextThemeWrapper，逐层找到 Activity */
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -102,6 +103,23 @@ fun AppNavHost(
     val startState by appViewModel.startState.collectAsStateWithLifecycle()
     // 启动页同时承担开屏广告的等待窗口：广告就绪并展示后才放行主界面
     val splashAdPassed = rememberSplashAdGate()
+
+    val context = LocalContext.current
+    val sessionExpiredCount by appViewModel.sessionExpiredCount.collectAsStateWithLifecycle()
+    LaunchedEffect(sessionExpiredCount) {
+        if (sessionExpiredCount == 0) return@LaunchedEffect
+        // 所有需要登录的请求（改密 / 评论 / 保存资料等）401 后都会走到这里
+        android.widget.Toast.makeText(context, "登录已失效，请重新登录", android.widget.Toast.LENGTH_LONG)
+            .show()
+        // 清空整个回退栈回登录页；直接改 startState 触发外层 when 重建也能落地，
+        // 这里再显式导航一次，覆盖「本次进程内先登录过、startState 已是 LOGGED_OUT」的情况
+        runCatching {
+            navController.navigate(Routes.LOGIN) {
+                popUpTo(navController.graph.startDestinationId) { inclusive = true }
+                launchSingleTop = true
+            }
+        }
+    }
 
     when {
         // 启动页：对齐设计稿的奶油渐变 + 柔光圆 + 品牌名
@@ -557,7 +575,7 @@ fun MainScaffold(
                     onOpenCourse = { courseId -> navController.navigate(Routes.courseDetail(courseId)) },
                     onOpenOrders = {
                         navController.navigate(Routes.MY_ORDERS) {
-                            // 支付完成后购物车已无这些课，回退时不要停在空购物车
+                            // 支付完成后已购课程会被移出购物车，回退时不要停在空购物车
                             popUpTo(Routes.COURSE_CART) { inclusive = true }
                             launchSingleTop = true
                         }

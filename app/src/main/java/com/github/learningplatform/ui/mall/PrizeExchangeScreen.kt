@@ -80,6 +80,10 @@ fun PrizeExchangeScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    // 以共享余额为准：从商城进来时是刚校准过的余额，兑换后也会立即回写；
+    // 路由参数只在首次直接进入、账户接口还没返回时兜底
+    val storedBalance by viewModel.balance.collectAsStateWithLifecycle()
+    val effectiveBalance = storedBalance ?: balance.takeIf { it >= 0 } ?: -1
 
     LaunchedEffect(productId) { viewModel.load(productId) }
 
@@ -111,7 +115,7 @@ fun PrizeExchangeScreen(
         topBar = { BackTopBar(title = "确认兑换", onBack = onBack) },
         bottomBar = {
             uiState.product?.let { product ->
-                ExchangeBottomBar(product = product, balance = balance, onSubmit = ::submit)
+                ExchangeBottomBar(product = product, balance = effectiveBalance, onSubmit = ::submit)
             }
         }
     ) { padding ->
@@ -133,7 +137,7 @@ fun PrizeExchangeScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                item { PrizeSummaryCard(product = uiState.product!!, balance = balance) }
+                item { PrizeSummaryCard(product = uiState.product!!, balance = effectiveBalance) }
                 item { AddressCard(address = uiState.address, onEdit = onEditAddress) }
                 item { ExchangeNoticeCard() }
             }

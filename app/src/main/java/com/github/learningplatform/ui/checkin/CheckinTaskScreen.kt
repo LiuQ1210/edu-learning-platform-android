@@ -104,6 +104,8 @@ fun CheckinTaskScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val progress by viewModel.taskProgress.collectAsStateWithLifecycle()
+    // 共享余额优先：兑换成功 / 看完广告后会立即更新，不必等 status 接口回来
+    val storedBalance by viewModel.balance.collectAsStateWithLifecycle()
     val adPolicy = TakuAds.config.rewardPolicy
     val adDailyLimit = adPolicy.dailyLimit.coerceAtLeast(1)
     val adReachedLimit = progress.adCount >= adDailyLimit
@@ -165,8 +167,8 @@ fun CheckinTaskScreen(
         }
     ) { padding ->
         val status = uiState.status
-        // 总积分统一以 /checkin/status 的 balance 为准；不再请求 /points/account
-        val balance = status?.points
+        // 共享余额由签到 / 商城兑换 / 积分账户统一回写；status 只做首帧兜底
+        val balance = storedBalance ?: status?.points
 
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),

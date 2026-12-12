@@ -1,10 +1,12 @@
 package com.github.learningplatform.core.network
 
 import com.github.learningplatform.core.constants.Constants
+import com.github.learningplatform.core.session.SessionExpiryNotifier
 import retrofit2.Response
 
 private fun <T> Response<ApiResponse<T>>.requireBody(): ApiResponse<T> {
     if (!isSuccessful) {
+        if (code() == Constants.CODE_UNAUTHORIZED) SessionExpiryNotifier.notifyUnauthorized()
         throw ApiException(code(), "HTTP错误: ${code()} ${message()}")
     }
     return body() ?: throw ApiException(-1, "响应体为空")
@@ -12,6 +14,8 @@ private fun <T> Response<ApiResponse<T>>.requireBody(): ApiResponse<T> {
 
 private fun ApiResponse<*>.requireSuccess() {
     if (code != Constants.CODE_SUCCESS) {
+        // 后端也可能用 HTTP 200 + 业务 code=401 表示 token 失效
+        if (code == Constants.CODE_UNAUTHORIZED) SessionExpiryNotifier.notifyUnauthorized()
         throw ApiException(code, message, requestId)
     }
 }

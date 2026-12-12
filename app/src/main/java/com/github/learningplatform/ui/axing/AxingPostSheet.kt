@@ -68,12 +68,17 @@ private val PostSuggestions = listOf(
 /**
  * 帖子内「问阿星」底部弹层。
  *
- * 回答来自 `/api/v1/agent/community/ask`，与助手主页共用同一套视觉。
+ * 这是社区问答的唯一入口：只能从帖子详情进入，只围绕 [articleTitle] 提问；
+ * 不出现课程能力 / 选课 / PPT。回答来自 `/api/v1/agent/community/ask`，
+ * 与助手主页共用同一套视觉、会话历史和长期记忆。
+ *
+ * [postId] 会随请求发给后端，供服务端按帖子限定检索。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AxingPostSheet(
     articleTitle: String,
+    postId: Long = 0,
     onDismiss: () -> Unit,
     viewModel: AxingPostViewModel = hiltViewModel()
 ) {
@@ -82,7 +87,7 @@ fun AxingPostSheet(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
 
-    fun ask(text: String) = viewModel.ask(articleTitle, text)
+    fun ask(text: String) = viewModel.ask(postId, articleTitle, text)
 
     LaunchedEffect(state.messages.size, state.thinking) {
         val last = state.messages.size + if (state.thinking) 1 else 0 - 1
@@ -133,7 +138,7 @@ fun AxingPostSheet(
                                 is AxingPostMessage.Answer -> PostAnswerCard(message.content)
                                 is AxingPostMessage.Error -> PostErrorRow(
                                     text = message.text,
-                                    onRetry = { viewModel.retry(articleTitle) }
+                                    onRetry = { viewModel.retry(postId, articleTitle) }
                                 )
                             }
                         }

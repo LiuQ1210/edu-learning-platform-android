@@ -37,6 +37,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -85,7 +86,13 @@ fun PointsMallScreen(
     viewModel: MallViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    // 路由里的 balance 只是进入商城时的快照；页面重新可见时用账户接口校准，
+    // 兑换成功返回商城后能立刻看到扣减后的余额
+    val storedBalance by viewModel.balance.collectAsStateWithLifecycle()
+    val effectiveBalance = storedBalance ?: balance.takeIf { it >= 0 }
     val listState = rememberLazyListState()
+
+    LaunchedEffect(Unit) { viewModel.refreshBalance() }
 
     var query by rememberSaveable { mutableStateOf("") }
     var selectedPriceLabel by rememberSaveable { mutableStateOf(mallPriceRanges.first().label) }
@@ -93,13 +100,13 @@ fun PointsMallScreen(
 
     val selectedRange = mallPriceRanges.firstOrNull { it.label == selectedPriceLabel }
         ?: mallPriceRanges.first()
-    val balanceKnown = balance >= 0
+    val balanceKnown = effectiveBalance != null
 
     val filteredPrizes = remember(
         query,
         selectedPriceLabel,
         affordableOnly,
-        balance,
+        effectiveBalance,
         uiState.products
     ) {
         uiState.products.filter { prize ->
@@ -108,7 +115,8 @@ fun PointsMallScreen(
                 prize.categoryLabel.contains(query, ignoreCase = true)
             val matchesPrice = selectedRange.contains(prize.points)
             // 余额未知（两条接口都失败）时，「只看我能兑」不参与过滤
-            val matchesAffordable = !affordableOnly || !balanceKnown || prize.points <= balance
+            val matchesAffordable = !affordableOnly || effectiveBalance == null ||
+                prize.points <= effectiveBalance
             matchesQuery && matchesPrice && matchesAffordable
         }
     }
@@ -133,7 +141,10 @@ fun PointsMallScreen(
             uiState.error != null -> ErrorState(
                 message = uiState.error.orEmpty(),
                 modifier = Modifier.padding(padding),
-                onRetry = { viewModel.load() }
+                onRetry = {
+                    viewModel.load()
+                    viewModel.refreshBalance()
+                }
             )
             else -> LazyColumn(
                 state = listState,
@@ -143,7 +154,7 @@ fun PointsMallScreen(
             ) {
                 item {
                     PointsSummaryCard(
-                        balance = balance,
+                        balance = effectiveBalance ?: -1,
                         todayPoints = todayPoints,
                         onDetails = onOpenPointsLog
                     )

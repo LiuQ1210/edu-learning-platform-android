@@ -43,16 +43,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.DisposableEffect
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Color
@@ -107,17 +107,22 @@ fun HomeScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-    // 从详情/播放页返回时刷新「已购课程」集合：刚买的课卡片要立刻去掉价格
+    /*
+     * 每次回到课程页都重拉「已加入」集合：首次进入、从课程详情 / 播放页 / 购物车 /
+     * 结算页返回、以及 App 从后台回前台。
+     *
+     * 加入或购买发生在别的页面，返回时首页的「已加入」集合还是旧的，卡片就会继续显示
+     * 价格或「免费」。之前用 remember { resumedOnce } 跳过首次 ON_RESUME，但 NavHost
+     * 切到别的页面会把本页移出组合：返回时 remember 重置为 false，而这条 NavBackStackEntry
+     * 往往已经处于 RESUMED、不会再发一次 ON_RESUME —— 结果一次都没刷新。
+     *
+     * repeatOnLifecycle 会在「进入 RESUMED」时执行一次，恰好覆盖上面所有回到本页的时机。
+     */
     val lifecycleOwner = LocalLifecycleOwner.current
-    var resumedOnce by remember { mutableStateOf(false) }
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                if (resumedOnce) viewModel.loadMyCourses() else resumedOnce = true
-            }
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            viewModel.loadMyCourses()
         }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -177,8 +182,11 @@ fun HomeScreen(
  *  - 展开后是一块圆角面板，按二级分类分组：组名左侧一条蓝色竖线，
  *    组内的三级分类做成浅灰圆角小胶囊；
  *  - 点组名按二级筛选，点小胶囊按三级筛选，「全部」清空筛选并收起面板。
+ *  - 选到**具体分类**（三级叶子，或没有下级的二级）时自动收起面板：
+ *    此时课程列表已经筛成该分类的结果，面板再铺在上面只会把刚定位到的课程挡住。
  *
- * 面板是纯前端状态（[panelOpen]），收起面板不会清掉已选分类。
+ * 面板是纯前端状态（[panelOpen]），收起面板不会清掉已选分类；
+ * 想换子分类时再点顶部已选中的一级胶囊即可重新展开。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -190,13 +198,9 @@ private fun HomeCategorySelector(
     onSelectLeaf: (Long, Long, Long) -> Unit
 ) {
     val selectedLevel1Id = uiState.selectedPath.getOrNull(0)
-    var panelOpen by rememberSaveable { mutableStateOf(selectedLevel1Id != null) }
-
-    // 外部切换分类（含「全部」）时同步面板开合：
-    // 选中一级自动展开；回到「全部」自动收起。用户手动收起时不改 selectedPath，因此不会被这里重新打开。
-    LaunchedEffect(selectedLevel1Id) {
-        panelOpen = selectedLevel1Id != null
-    }
+    // 只在用户点一级胶囊时展开面板：不再随选中分类自动弹开，
+    // 否则选完具体分类、课程已经按该分类重新加载后，面板还会自己挂在那里。
+    var panelOpen by rememberSaveable { mutableStateOf(false) }
 
     val selectedLevel1 = uiState.categoryTree.firstOrNull { it.categoryId == selectedLevel1Id }
 
@@ -254,8 +258,19 @@ private fun HomeCategorySelector(
             CategoryDropdownPanel(
                 level1 = selectedLevel1,
                 selectedPath = uiState.selectedPath,
-                onSelectLevel2 = onSelectLevel2,
-                onSelectLeaf = onSelectLeaf
+                onSelectLevel2 = { level2Id ->
+                    // 二级还有三级子类：留在面板里让用户继续往下选；
+                    // 没有子类说明这次点击就是最终筛选，直接收起
+                    val level2 = selectedLevel1.children.firstOrNull { it.categoryId == level2Id }
+                    if (level2 == null || level2.children.isEmpty()) panelOpen = false
+                    onSelectLevel2(level2Id)
+                },
+                onSelectLeaf = { level1Id, level2Id, leafId ->
+                    // 三级是最具体的分类，选中即完成筛选：收起面板，
+                    // 让按该分类重新加载的课程直接露出来
+                    panelOpen = false
+                    onSelectLeaf(level1Id, level2Id, leafId)
+                }
             )
         }
     }
@@ -479,6 +494,13 @@ private fun CourseFeed(
     onLoadMore: () -> Unit
 ) {
     val homeNative = TakuAds.config.homeNative
+    val context = LocalContext.current
+    // 进页面就预取原生广告，别等广告 item 滑进视口才开始请求（那是「慢」的根因）。
+    // 卡片本身也会兜底调用一次，幂等。
+    LaunchedEffect(homeNative?.takuPlacementId) {
+        val slot = homeNative ?: return@LaunchedEffect
+        TakuAds.prefetchNative(context, slot.takuPlacementId, slot.policy.heightDp)
+    }
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()

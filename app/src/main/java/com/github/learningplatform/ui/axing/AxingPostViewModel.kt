@@ -17,14 +17,21 @@ data class AxingPostUiState(
     val messages: List<AxingPostMessage> = emptyList(),
     val input: String = "",
     val thinking: Boolean = false,
-    val sessionId: Long = 0
+    val sessionId: Long = 0,
+    /** 当前帖子 ID；社区问答只能围绕这篇帖子 */
+    val postId: Long = 0
 )
 
 /**
  * 帖子内「问阿星」。
  *
- * 后端 `/agent/community/ask` 只能按问题检索帖子、不能按 postId 限定范围，
- * 所以首轮把标题拼进问题里，后续轮次靠 sessionId 携带上下文。
+ * 这是社区问答的唯一入口：只能从帖子详情进入，只允许问当前帖子，
+ * 不提供课程能力 / 选课 / PPT。会话仍然落在同一套 `/agent/sessions`
+ * 与长期记忆里，和课程阿星共用一套历史。
+ *
+ * 后端 `/agent/community/ask` 目前只能按问题检索帖子、不能按 postId 限定范围，
+ * 所以首轮把标题拼进问题里，后续轮次靠 sessionId 携带上下文；
+ * postId 仍然会随请求带上，供后端后续按帖子过滤。
  */
 @HiltViewModel
 class AxingPostViewModel @Inject constructor(
@@ -38,25 +45,27 @@ class AxingPostViewModel @Inject constructor(
         _state.value = _state.value.copy(input = value)
     }
 
-    fun ask(articleTitle: String, text: String) {
+    fun ask(postId: Long, articleTitle: String, text: String) {
         val question = text.trim()
         if (question.isEmpty() || _state.value.thinking) return
         _state.value = _state.value.copy(
             messages = _state.value.messages + AxingPostMessage.User(question),
             input = "",
-            thinking = true
+            thinking = true,
+            postId = postId
         )
         send(articleTitle, question)
     }
 
     /** 失败后重试上一条问题（不重复追加用户气泡） */
-    fun retry(articleTitle: String) {
+    fun retry(postId: Long, articleTitle: String) {
         if (_state.value.thinking) return
         val lastUser = _state.value.messages.lastOrNull { it is AxingPostMessage.User }
             as? AxingPostMessage.User ?: return
         _state.value = _state.value.copy(
             messages = _state.value.messages.dropLastWhile { it is AxingPostMessage.Error },
-            thinking = true
+            thinking = true,
+            postId = postId
         )
         send(articleTitle, lastUser.text)
     }
@@ -72,7 +81,8 @@ class AxingPostViewModel @Inject constructor(
                 }
                 val result = agentRepository.communityAsk(
                     question = question,
-                    sessionId = sessionId.takeIf { it > 0 }
+                    sessionId = sessionId.takeIf { it > 0 },
+                    postId = _state.value.postId
                 )
                 val answer = AxingPostAnswer(
                     paragraphs = paragraphsOf(result.answer),

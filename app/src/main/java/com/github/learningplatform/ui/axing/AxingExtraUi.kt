@@ -767,14 +767,11 @@ private fun copyText(context: Context, text: String) {
     android.widget.Toast.makeText(context, "链接已复制", android.widget.Toast.LENGTH_SHORT).show()
 }
 
-/** 输入栏下方的能力选择：执行任务、数据查询、视频字幕都在这里 */
+/** 输入栏下方的能力选择：只保留课程摘要 / 课程问答 / 视频总结 / 生成 PPT */
 val AxingInputCapabilities = listOf(
     AxingCapability.SUMMARY,
     AxingCapability.QA,
     AxingCapability.VIDEO,
-    AxingCapability.PPT,
-    AxingCapability.ACT,
-    AxingCapability.DATA,
-    AxingCapability.SUBTITLE
+    AxingCapability.PPT
 )
 

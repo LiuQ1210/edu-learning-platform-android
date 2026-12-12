@@ -281,11 +281,15 @@ fun CourseDetailScreen(
 
                     // AI 阿星固定入口：放在课程标题信息下方，不再用可拖拽的悬浮球。
                     // 点击带上课程 id / 标题，进入助手后直接以这门课为上下文。
-                    item(key = "axing-entry") {
-                        AxingCourseEntryCard(
-                            onClick = { onOpenAxing(courseId, detail.title) },
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                        )
+                    // 付费未购买（videoLocked=true）时不展示入口：否则用户能通过
+                    // 阿星总结绕过课程锁；免费/已购/作者/管理员仍保留。
+                    if (uiState.canUseAxing(detail)) {
+                        item(key = "axing-entry") {
+                            AxingCourseEntryCard(
+                                onClick = { onOpenAxing(courseId, detail.title) },
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            )
+                        }
                     }
 
                     // 发布者：后端 publicProfile（昵称/头像/简介/粉丝）+ 已发布课程数；点击进个人主页

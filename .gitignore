@@ -12,6 +12,10 @@
 /build
 app/build/
 
+# 构建产物：release/debug apk 只在本地安装或分发，不入库
+*.apk
+*.aab
+
 # 截图、NDK相关
 /captures
 .externalNativeBuild/

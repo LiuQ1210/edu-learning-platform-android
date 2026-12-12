@@ -185,8 +185,10 @@ class UserRepository @Inject constructor(
                 targetType = ApiTargetType.toInt(it.str("targetType")),
                 targetId = it.long("targetId"),
                 title = it.str("title"),
-                cover = it.str("coverUrl"),
-                collectTime = it.str("createTime")
+                // 文档 3.7 的字段名是 cover；兼容早期后端返回的 coverUrl
+                cover = it.str("cover").ifBlank { it.str("coverUrl") },
+                // 文档字段是 collectTime；兼容老后端返回的 createTime
+                collectTime = it.str("collectTime").ifBlank { it.str("createTime") }
             )
         }
         return PageData(total = table.total, list = list)
@@ -204,8 +206,10 @@ class UserRepository @Inject constructor(
                 targetType = ApiTargetType.toInt(it.str("targetType")),
                 targetId = it.long("targetId"),
                 title = it.str("title"),
-                cover = it.str("coverUrl"),
-                collectTime = it.str("createTime")
+                // 文档 3.8 的字段名是 cover；兼容早期后端返回的 coverUrl
+                cover = it.str("cover").ifBlank { it.str("coverUrl") },
+                // 文档字段是 collectTime；兼容老后端返回的 createTime
+                collectTime = it.str("collectTime").ifBlank { it.str("createTime") }
             )
         }
         return PageData(total = table.total, list = list)
@@ -223,7 +227,8 @@ class UserRepository @Inject constructor(
                 targetType = ApiTargetType.toInt(it.str("targetType")),
                 targetId = it.long("targetId"),
                 title = it.str("title"),
-                cover = it.str("coverUrl"),
+                // 文档 3.9 的字段名是 cover；兼容早期后端返回的 coverUrl
+                cover = it.str("cover").ifBlank { it.str("coverUrl") },
                 progressSeconds = it.int("position"),
                 lastViewTime = it.str("lastViewTime")
             )

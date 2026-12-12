@@ -1,6 +1,7 @@
 package com.github.learningplatform.core.network
 
 import com.github.learningplatform.core.constants.Constants
+import com.github.learningplatform.core.session.SessionExpiryNotifier
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -31,11 +32,13 @@ import retrofit2.Response
  */
 fun Response<JsonObject>.okBody(): JsonObject {
     if (!isSuccessful) {
+        if (code() == Constants.CODE_UNAUTHORIZED) SessionExpiryNotifier.notifyUnauthorized()
         throw ApiException(code(), "HTTP错误: ${code()} ${message()}")
     }
     val body = body() ?: throw ApiException(-1, "响应体为空")
     val code = body.int("code")
     if (code != Constants.CODE_SUCCESS) {
+        if (code == Constants.CODE_UNAUTHORIZED) SessionExpiryNotifier.notifyUnauthorized()
         throw ApiException(code, body.str("msg"))
     }
     return body
@@ -50,10 +53,12 @@ fun JsonObject.payload(): JsonObject {
 /** 表格分页响应的成功校验：`{ code, msg, rows, total }`。 */
 fun Response<RawTableData>.okTable(): RawTableData {
     if (!isSuccessful) {
+        if (code() == Constants.CODE_UNAUTHORIZED) SessionExpiryNotifier.notifyUnauthorized()
         throw ApiException(code(), "HTTP错误: ${code()} ${message()}")
     }
     val body = body() ?: throw ApiException(-1, "响应体为空")
     if (body.code != Constants.CODE_SUCCESS) {
+        if (body.code == Constants.CODE_UNAUTHORIZED) SessionExpiryNotifier.notifyUnauthorized()
         throw ApiException(body.code, body.msg)
     }
     return body

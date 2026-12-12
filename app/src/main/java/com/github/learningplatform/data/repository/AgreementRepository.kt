@@ -31,7 +31,7 @@ class AgreementRepository @Inject constructor(
                 agreementId = it.long("agreementId"),
                 agreementType = it.str("agreementType"),
                 typeLabel = it.str("typeLabel"),
-                title = it.str("title"),
+                title = AgreementContent.replacePlaceholders(it.str("title")),
                 updateTime = it.str("updateTime")
             )
         }
@@ -44,12 +44,16 @@ class AgreementRepository @Inject constructor(
      */
     suspend fun getAgreement(agreementType: String): AgreementDto {
         val d = agreementApi.getAgreement(agreementType).okBody().payload()
+        // 运营后台模板里的占位符不能直接展示给用户；正文为空时给本地兜底，
+        // 保证「用户协议 / 隐私政策 / 关于我们」始终有真实主体与生效日期
+        val content = AgreementContent.replacePlaceholders(d.str("content"))
+            .ifBlank { AgreementContent.fallbackHtml(agreementType) }
         return AgreementDto(
             agreementId = d.long("agreementId"),
             agreementType = d.str("agreementType"),
             typeLabel = d.str("typeLabel"),
-            title = d.str("title"),
-            content = d.str("content"),
+            title = AgreementContent.titleOrDefault(agreementType, d.str("title")),
+            content = content,
             updateTime = d.str("updateTime")
         )
     }

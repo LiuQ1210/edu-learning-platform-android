@@ -128,10 +128,17 @@ class AgentRepository @Inject constructor(
         )
     }
 
-    suspend fun communityAsk(question: String, sessionId: Long?): AgentChatResult {
+    /**
+     * 社区问答。
+     *
+     * [postId] 是当前帖子 ID：后端目前只按问题检索整个社区索引，
+     * 这个字段先按契约传过去，服务端按 postId 限定检索后即可生效。
+     */
+    suspend fun communityAsk(question: String, sessionId: Long?, postId: Long = 0): AgentChatResult {
         val body = buildJsonObject {
             put("question", question)
             if (sessionId != null && sessionId > 0) put("sessionId", sessionId)
+            if (postId > 0) put("postId", postId)
         }
         return agentApi.communityAsk(body).okBody().toChatResult()
     }

@@ -37,6 +37,15 @@ class AuthInterceptor @Inject constructor(
         token = ""
     }
 
+    /**
+     * 内存里是否还有 token。
+     *
+     * 只读内存、不触发 DataStore 读取：401 回调可能发生在主线程（业务 code=401 的
+     * 响应解析处），不能在这里 runBlocking。真正发请求前 [currentToken] 已把持久化
+     * token 懒加载进内存，因此这里的判断对「已登录但 token 失效」是准确的。
+     */
+    fun hasToken(): Boolean = !token.isNullOrBlank()
+
     /** 内存里没有时同步读一次 DataStore，避免冷启动首批请求漏带 Token */
     private fun currentToken(): String =
         token ?: runBlocking {

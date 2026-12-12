@@ -1,5 +1,6 @@
 package com.github.learningplatform.ui.video
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,13 +14,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -571,6 +575,13 @@ private fun VideoPage(
     onToggleFavorite: () -> Unit,
     onOpenComments: () -> Unit
 ) {
+    // 简介默认两行截断；被截断时点一下原地展开全文（整块往上长），展开后给「收起」
+    var introExpanded by remember(course.courseId) { mutableStateOf(false) }
+    var introOverflow by remember(course.courseId) { mutableStateOf(false) }
+
+    // 滑到别的视频时自动收起，回来还是默认的两行
+    LaunchedEffect(isActive) { if (!isActive) introExpanded = false }
+
     Box(modifier = Modifier.fillMaxSize()) {
         // 未拿到播放凭证前先显示封面；拿到且处于当前页才真正起播
         if (isActive && playUrl.isNotBlank()) {
@@ -646,11 +657,13 @@ private fun VideoPage(
             onToggleFavorite = onToggleFavorite
         )
 
-        // 左下信息
+        // 左下信息：标题 → 时长/播放 → 简介；简介展开时整块往上长，不压住底部进度条
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .padding(start = 16.dp, end = 80.dp, bottom = 46.dp)
+                // 展开/收起时高度做动画，视觉上就是「往上拉」
+                .animateContentSize()
         ) {
             // 标题只做展示：不再支持点击跳课程详情（点击画面仍是暂停/播放）
             Text(
@@ -673,6 +686,52 @@ private fun VideoPage(
                     text = course.viewCount?.let { formatCount(it) + " 次播放" } ?: "— 次播放",
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.8f)
+                )
+            }
+
+            // 简介：收起时两行 + …；被截断时点正文原地展开，展开后显示全文（超长在块内滚动）
+            if (course.intro.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = course.intro,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White.copy(alpha = 0.85f),
+                    maxLines = if (introExpanded) Int.MAX_VALUE else 2,
+                    overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { result ->
+                        // 只按「两行状态」记录是否截断：展开后有没有滚动空间不影响收起后能否点开
+                        if (!introExpanded && introOverflow != result.hasVisualOverflow) {
+                            introOverflow = result.hasVisualOverflow
+                        }
+                    },
+                    modifier = Modifier
+                        .then(
+                            // 特别长的简介限高滚动，避免展开后把标题顶出屏幕
+                            if (introExpanded) {
+                                Modifier
+                                    .heightIn(max = 300.dp)
+                                    .verticalScroll(rememberScrollState())
+                            } else Modifier
+                        )
+                        .then(
+                            if (!introExpanded && introOverflow) {
+                                Modifier.clickable { introExpanded = true }
+                            } else Modifier
+                        )
+                )
+            }
+
+            // 「收起」只在展开时出现，放在简介下方（和参考效果一致）
+            if (introExpanded) {
+                Text(
+                    text = "收起",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White.copy(alpha = 0.8f),
+                    modifier = Modifier
+                        .padding(top = 8.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable { introExpanded = false }
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
                 )
             }
         }
@@ -861,7 +920,9 @@ private fun ShortVideoPlayer(
             Slider(
                 value = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f,
                 onValueChange = { if (dur > 0) player.seekTo((it * dur).toLong()) },
-                modifier = Modifier.weight(1f).height(24.dp),
+                // 进度条整体高度取原来（24dp）的一半：轨道、滑块跟着一起变细，
+                // 横向拖动/点击seek的行为不变（已在模拟器上验证拖到 1:12）
+                modifier = Modifier.weight(1f).height(12.dp),
                 colors = androidx.compose.material3.SliderDefaults.colors(
                     thumbColor = Color.White, activeTrackColor = Color.White,
                     inactiveTrackColor = Color.White.copy(alpha = 0.3f)
