@@ -58,7 +58,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -155,10 +154,9 @@ fun AxingAssistantScreen(
         uris.forEach { uri -> viewModel.attachImage(uri.toString()) }
     }
 
-    // 新消息 / 思考态出现时滚到底部；流式每约 120 字跟一次，向上翻历史时 lastMessage 不变
+    // 新消息 / 思考态出现时滚到底部
     val lastMessage = state.messages.lastOrNull()
-    val streamedBlocks = state.streamingText.length / 120
-    LaunchedEffect(lastMessage, state.isThinking, streamedBlocks) {
+    LaunchedEffect(lastMessage, state.isThinking) {
         val last = state.messages.size + if (state.isThinking) 1 else 0 - 1
         if (last >= 0) listState.animateScrollToItem(last)
     }
@@ -248,9 +246,6 @@ fun AxingAssistantScreen(
                         item {
                             ThinkingBubble(
                                 label = state.thinkingLabel,
-                                streamingText = state.streamingText,
-                                steps = state.liveSteps,
-                                note = state.liveNote,
                                 cancellable = state.activeTaskId > 0,
                                 cancelling = state.cancelling,
                                 onCancel = viewModel::cancelRunningTask
@@ -321,10 +316,7 @@ fun AxingAssistantScreen(
             onOpenHistory = viewModel::openHistory,
             onSessionMenu = viewModel::openSessionMenu,
             onOpenMemory = viewModel::openMemories,
-            streamingReply = state.streamingReply,
-            onToggleStreaming = viewModel::toggleStreamingReply,
             showNewChat = !communityMode,
-            showStreaming = !communityMode,
             hasMoreSessions = state.sessions.size < state.sessionTotal,
             onLoadMoreSessions = viewModel::loadMoreSessions
         )
@@ -346,6 +338,13 @@ fun AxingAssistantScreen(
                 onRename = { viewModel.startRename(item) },
                 onDelete = { viewModel.startDelete(item) },
                 onDismiss = viewModel::closeSessionMenu
+            )
+        }
+
+        state.lockedCoursePrompt?.let { course ->
+            AxingLockedCourseDialog(
+                course = course,
+                onDismiss = viewModel::dismissLockedCoursePrompt
             )
         }
 
@@ -653,11 +652,6 @@ private fun AnswerSection(
                             onOpenDeck = { onOpenDeck(block.deck) },
                             onExport = { shareDeck(context, block.deck) }
                         )
-                        is AxingBlock.Steps -> AxingStepsCard(
-                            steps = block.items,
-                            note = block.note
-                        )
-                        is AxingBlock.Table -> AxingTableCard(block.table)
                         is AxingBlock.SubtitleCard -> AxingSubtitleCard(block.subtitle)
                         is AxingBlock.TaskCard -> AxingTaskCard(block.info)
                         is AxingBlock.MemoryOptions -> AxingMemoryOptions(
@@ -852,9 +846,6 @@ private fun AnswerActionChip(label: String, icon: ImageVector, onClick: () -> Un
 @Composable
 private fun ThinkingBubble(
     label: String,
-    streamingText: String = "",
-    steps: List<AxingStepUi> = emptyList(),
-    note: String? = null,
     cancellable: Boolean = false,
     cancelling: Boolean = false,
     onCancel: () -> Unit = {}
@@ -884,22 +875,6 @@ private fun ThinkingBubble(
                         )
                     }
                 }
-            }
-            if (streamingText.isNotBlank()) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = streamingText,
-                    fontSize = 14.sp,
-                    lineHeight = 22.sp,
-                    color = TextPrimary
-                )
-            }
-            if (steps.isNotEmpty()) {
-                Spacer(Modifier.height(10.dp))
-                AxingStepsCard(steps = steps, note = note, compact = true)
-            } else if (!note.isNullOrBlank()) {
-                Spacer(Modifier.height(4.dp))
-                Text(text = note, fontSize = 12.sp, color = TextHint)
             }
         }
     }
@@ -1274,7 +1249,7 @@ private fun AxingInputBar(
         course != null && (capability == null || capability.needsCourse) ->
             "就《${course.title}》提问…"
         capability != null -> "可以补充要求，也可以直接发送"
-        else -> "问课程、查数据、做 PPT..."
+        else -> "问课程、做 PPT..."
     }
     // 课程问答 / 摘要必须先输入问题；视频总结、生成 PPT 等可以只选能力直接发。
     // 课程被锁 / 没选课程 / 视频总结没选视频时，发送统一置灰。
@@ -1962,11 +1937,8 @@ private fun AxingHistoryDrawer(
     onOpenHistory: (AxingHistoryItem) -> Unit,
     onSessionMenu: (AxingHistoryItem) -> Unit,
     onOpenMemory: () -> Unit,
-    streamingReply: Boolean,
-    onToggleStreaming: () -> Unit,
-    /** 社区模式没有课程「新对话」和流式开关：入口只能是帖子 */
+    /** 社区模式没有课程「新对话」：入口只能是帖子 */
     showNewChat: Boolean = true,
-    showStreaming: Boolean = true,
     hasMoreSessions: Boolean,
     onLoadMoreSessions: () -> Unit
 ) {
@@ -1999,6 +1971,7 @@ private fun AxingHistoryDrawer(
                     modifier = Modifier
                         .fillMaxSize()
                         .statusBarsPadding()
+                        .navigationBarsPadding()
                         .padding(horizontal = 20.dp)
                 ) {
                     Spacer(Modifier.height(18.dp))
@@ -2139,35 +2112,6 @@ private fun AxingHistoryDrawer(
                                     fontSize = 13.sp
                                 )
                             }
-                        }
-                    }
-                    if (showStreaming) {
-                        HorizontalDivider(color = Divider)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                AxingIcons.Act,
-                                contentDescription = null,
-                                tint = TextSecondary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(text = "流式回答", fontSize = 15.sp, color = TextPrimary)
-                                Text(
-                                    text = "逐字返回；关闭时提供记忆候选",
-                                    fontSize = 11.sp,
-                                    color = TextHint
-                                )
-                            }
-                            Switch(
-                                checked = streamingReply,
-                                onCheckedChange = { onToggleStreaming() }
-                            )
                         }
                     }
                     HorizontalDivider(color = Divider)

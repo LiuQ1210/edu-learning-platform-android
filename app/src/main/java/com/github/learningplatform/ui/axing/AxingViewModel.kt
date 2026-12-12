@@ -1,11 +1,10 @@
-package com.github.learningplatform.ui.axing
+﻿package com.github.learningplatform.ui.axing
 
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.learningplatform.core.network.ApiException
 import com.github.learningplatform.data.local.UserPreferences
-import com.github.learningplatform.data.remote.dto.AgentActDetail
 import com.github.learningplatform.data.remote.dto.AgentMemoryDto
 import com.github.learningplatform.data.remote.dto.AgentMessageDto
 import com.github.learningplatform.data.remote.dto.AgentPptResultDto
@@ -13,7 +12,6 @@ import com.github.learningplatform.data.remote.dto.AgentRef
 import com.github.learningplatform.data.remote.dto.AgentSessionDto
 import com.github.learningplatform.data.remote.dto.AgentSubtitleDto
 import com.github.learningplatform.data.remote.dto.AgentTaskDto
-import com.github.learningplatform.data.remote.dto.AgentTaskStepDto
 import com.github.learningplatform.data.remote.dto.CourseDto
 import com.github.learningplatform.data.repository.AgentRepository
 import com.github.learningplatform.data.repository.CourseRepository
@@ -49,6 +47,8 @@ data class AxingUiState(
     val input: String = "",
     val capability: AxingCapability? = null,
     val course: AxingCourse? = null,
+    /** 选中 / 提问付费未购买课程时的弹窗课程；null 表示不显示 */
+    val lockedCoursePrompt: AxingCourse? = null,
     /** 待发送图片，最多 [MAX_CHAT_IMAGES] 张（后端同一上限） */
     val images: List<String> = emptyList(),
     /** PPT 生成页数，后端 limit 1~20 */
@@ -80,7 +80,7 @@ data class AxingUiState(
     val sessionTotal: Int = 0,
     /** 后端会话 ID：第一次问答由后端创建，后续消息带上它延续上下文 */
     val sessionId: Long = 0,
-    /** 当前会话场景：chat / course / community / sql / ppt / video / act */
+    /** 当前会话场景：chat / course / community / ppt / video */
     val sessionScene: String = "chat",
     /**
      * 社区会话对应的帖子标题。
@@ -97,21 +97,8 @@ data class AxingUiState(
     /** 从视频列表选中的小节标题；播放页进入时为空 */
     val videoTitle: String = "",
     val fullscreenDeck: AxingDeck? = null,
-    /**
-     * 流式回答开关。
-     *
-     * 默认关闭：同步 `/agent/chat` 会返回模型提议的 `memoryCandidates`，
-     * 而 `/agent/chat/stream` 按契约不提供候选（避免标记混进增量文本）。
-     */
-    val streamingReply: Boolean = false,
-
-    // ---- 流式与长任务 ----
-    /** 流式问答已接收的增量文本 */
-    val streamingText: String = "",
-    /** 执行型智能体实时步骤（RUNNING 期间也会增长） */
-    val liveSteps: List<AxingStepUi> = emptyList(),
-    val liveNote: String? = null,
-    /** 非 0 表示有可取消的长任务（视频总结 / 字幕 / PPT / 执行任务） */
+    // ---- 长任务 ----
+    /** 非 0 表示有可取消的长任务（视频总结 / PPT） */
     val activeTaskId: Long = 0,
     val cancelling: Boolean = false,
 
@@ -153,6 +140,9 @@ class AxingViewModel @Inject constructor(
     /** 已购/已加入的课程 ID；null = 还没拉到或拉取失败（此时不显示锁） */
     private var cachedEnrolledCourseIds: Set<Long>? = null
 
+    /** 首页入口只在首次进入时恢复最近会话，避免用户主动新建对话后被覆盖 */
+    private var autoResumeTried = false
+
     private fun update(block: (AxingUiState) -> AxingUiState) {
         _state.value = block(_state.value)
     }
@@ -172,6 +162,38 @@ class AxingViewModel @Inject constructor(
             )
         }
         if (next != _state.value) _state.value = next
+        // 首页入口（没有课程上下文）恢复最近会话；从课程详情进入保持新对话
+        if (courseId <= 0) {
+            resumeLatestSession()
+        }
+    }
+
+    /**
+     * 课程首页阿星入口：展示最近一条课程会话。
+     *
+     * 只恢复非社区会话：课程页阿星不应因为最近一条是社区问答就切到社区模式。
+     * 拉不到会话 / 用户已经开始操作时保持空态，不影响新对话。
+     */
+    private fun resumeLatestSession() {
+        if (autoResumeTried) return
+        autoResumeTried = true
+        viewModelScope.launch {
+            try {
+                val page = agentRepository.sessions(pageNum = 1, pageSize = SESSION_PAGE_SIZE)
+                val latest = page.items.firstOrNull { it.scene != "community" } ?: return@launch
+                val current = _state.value
+                if (current.messages.isNotEmpty() || current.input.isNotBlank() ||
+                    current.isThinking || current.sessionId > 0
+                ) {
+                    return@launch
+                }
+                openHistory(latest.toHistoryItem())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // 恢复失败保持空态，用户仍可正常发起新对话
+            }
+        }
     }
 
     fun setInput(value: String) {
@@ -222,19 +244,6 @@ class AxingViewModel @Inject constructor(
         update { it.copy(notice = null) }
     }
 
-    /** 切换流式回答：开启后逐字返回，但不再有记忆候选 */
-    fun toggleStreamingReply() {
-        val enabled = !_state.value.streamingReply
-        update { it.copy(streamingReply = enabled) }
-        notify(
-            if (enabled) {
-                "已开启流式回答（逐字返回，不再提供记忆候选）"
-            } else {
-                "已关闭流式回答，恢复完整回答与记忆候选"
-            }
-        )
-    }
-
     private fun notify(message: String) {
         update { it.copy(notice = message) }
     }
@@ -273,7 +282,8 @@ class AxingViewModel @Inject constructor(
     /** 视频总结一级页点课程：进入该课程的视频列表 */
     fun openCourseVideos(course: AxingCourse) {
         if (course.locked) {
-            notify("《${course.title}》还未购买，购买后才能查看视频列表")
+            // 付费未购课不能进入视频列表，用弹窗明确告知
+            update { it.copy(lockedCoursePrompt = course) }
             return
         }
         update {
@@ -405,7 +415,8 @@ class AxingViewModel @Inject constructor(
         val current = _state.value
         if (current.course != null) return
         if (current.courses.isNotEmpty()) {
-            update { it.copy(course = it.courses.first()) }
+            // 跳过付费未购课：默认课程必须能直接提问
+            update { it.copy(course = defaultSelectableCourse(it.courses)) }
         } else if (!current.coursesLoading) {
             loadCourses()
         }
@@ -436,10 +447,10 @@ class AxingViewModel @Inject constructor(
                     } else {
                         (it.courses + mapped).distinctBy { course -> course.id }
                     }
-                    // 还没选过课程时（例如刚点中课程摘要），默认选中第一条；
+                    // 还没选过课程时（例如刚点中课程摘要），默认选中第一门可提问的课；
                     // 从课程页进来或用户手动选过的课程不覆盖。
                     val defaultCourse = if (page <= 1 && it.course == null) {
-                        merged.firstOrNull()
+                        defaultSelectableCourse(merged)
                     } else {
                         null
                     }
@@ -494,6 +505,11 @@ class AxingViewModel @Inject constructor(
     }
 
     fun selectCourse(course: AxingCourse) {
+        if (course.locked) {
+            // 付费未购课不可选：保持当前课程不变，弹窗提示先购买
+            update { it.copy(lockedCoursePrompt = course) }
+            return
+        }
         update {
             // 换到另一门课时，之前从别的课选中的 videoId 不能继续用
             val keepVideo = it.videoCourseId == course.id
@@ -509,6 +525,11 @@ class AxingViewModel @Inject constructor(
                 videoCourseId = if (keepVideo) it.videoCourseId else 0
             )
         }
+    }
+
+    /** 关闭「课程未购买」提示弹窗 */
+    fun dismissLockedCoursePrompt() {
+        update { it.copy(lockedCoursePrompt = null) }
     }
 
     /**
@@ -536,7 +557,8 @@ class AxingViewModel @Inject constructor(
                 return false
             }
             course.locked -> {
-                notify("《${course.title}》还未购买，购买后才能向阿星提问")
+                // 用弹窗而不是 Toast：锁定课不允许继续提问
+                update { it.copy(lockedCoursePrompt = course) }
                 return false
             }
         }
@@ -646,9 +668,18 @@ class AxingViewModel @Inject constructor(
             ?.getOrNull(1)
             .orEmpty()
 
-    /** 去掉社区会话首条消息里的「我正在看社区帖子《…》。」前缀，重新生成时用 */
-    private fun stripCommunityPrefix(text: String): String =
-        text.substringAfter("》。", text).trim().ifBlank { text }
+    /**
+     * 去掉社区消息里的帖子上下文，只留用户问题。
+     *
+     * 新版本每轮都会带「我正在看社区帖子《…》 + 帖子信息 / 正文 / 评论 + 【我的问题】」，
+     * 历史里展示完整上下文会很吵，所以优先从【我的问题】标记后取；老会话没有标记时
+     * 仍按原来的「》。」前缀兜底。
+     */
+    private fun stripCommunityPrefix(text: String): String {
+        val afterMarker = text.substringAfter("【我的问题】", "")
+        if (afterMarker.isNotBlank()) return afterMarker.trim()
+        return text.substringAfter("》。", text).trim().ifBlank { text }
+    }
 
     private fun shortDate(value: String): String =
         if (value.length >= 16) value.substring(5, 16) else value
@@ -675,9 +706,6 @@ class AxingViewModel @Inject constructor(
                 communityPostTitle = "",
                 isThinking = true,
                 thinkingLabel = "正在载入历史对话…",
-                streamingText = "",
-                liveSteps = emptyList(),
-                liveNote = null,
                 activeTaskId = 0,
                 hasEarlier = false,
                 firstMessageId = 0
@@ -686,8 +714,7 @@ class AxingViewModel @Inject constructor(
         replyJob = viewModelScope.launch {
             try {
                 val list = agentRepository.messages(item.sessionId)
-                val actSteps = loadActSteps(list)
-                val ui = list.mapNotNull { message -> message.toUiMessage(item.scene, actSteps) }
+                val ui = list.mapNotNull { message -> message.toUiMessage(item.scene) }
                 val postTitle = if (community) {
                     communityPostTitleOf(list.firstOrNull { it.role == "user" }?.content.orEmpty())
                 } else {
@@ -715,21 +742,6 @@ class AxingViewModel @Inject constructor(
         }
     }
 
-    /**
-     * 历史里的执行任务消息只带 taskId，没有步骤；
-     * 这里按 taskId 把 `GET /agent/tasks/{taskId}/steps` 的步骤补回来，还原执行过程。
-     */
-    private suspend fun loadActSteps(messages: List<AgentMessageDto>): Map<Long, List<AgentTaskStepDto>> {
-        val result = mutableMapOf<Long, List<AgentTaskStepDto>>()
-        messages.filter {
-            it.task?.taskType == AgentTaskDto.TYPE_ACT && it.taskId > 0
-        }.distinctBy { it.taskId }.take(8).forEach { message ->
-            val steps = runCatching { agentRepository.taskSteps(message.taskId).steps }.getOrNull()
-            if (!steps.isNullOrEmpty()) result[message.taskId] = steps
-        }
-        return result
-    }
-
     /** 向上翻更早的消息（走 beforeMessageId 游标） */
     fun loadEarlier() {
         val current = _state.value
@@ -739,9 +751,8 @@ class AxingViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val list = agentRepository.messages(current.sessionId, current.firstMessageId)
-                val actSteps = loadActSteps(list)
                 val older = list.mapNotNull { message ->
-                    message.toUiMessage(current.sessionScene, actSteps)
+                    message.toUiMessage(current.sessionScene)
                 }
                 update {
                     it.copy(
@@ -855,9 +866,6 @@ class AxingViewModel @Inject constructor(
                 capability = null,
                 images = emptyList(),
                 isThinking = false,
-                streamingText = "",
-                liveSteps = emptyList(),
-                liveNote = null,
                 activeTaskId = 0,
                 cancelling = false,
                 showDrawer = false,
@@ -1036,9 +1044,6 @@ class AxingViewModel @Inject constructor(
                     capability = null,
                     isThinking = true,
                     thinkingLabel = thinkingLabelOf(AxingCapability.COMMUNITY),
-                    streamingText = "",
-                    liveSteps = emptyList(),
-                    liveNote = null,
                     activeTaskId = 0,
                     cancelling = false
                 )
@@ -1058,6 +1063,13 @@ class AxingViewModel @Inject constructor(
         }
         val capability = current.capability ?: inferCapability(text)
         if (!ensureUnlockedCourse(capability)) return
+        // 已选课程可提问，但输入里提到另一门付费未购课时仍然拦截
+        if (capability.needsCourse) {
+            mentionedLockedCourse(text, current.courses)?.let { locked ->
+                update { it.copy(lockedCoursePrompt = locked) }
+                return
+            }
+        }
         update {
             it.copy(
                 messages = it.messages + AxingMessage.User(text, images),
@@ -1066,9 +1078,6 @@ class AxingViewModel @Inject constructor(
                 capability = null,
                 isThinking = true,
                 thinkingLabel = thinkingLabelOf(capability),
-                streamingText = "",
-                liveSteps = emptyList(),
-                liveNote = null,
                 activeTaskId = 0,
                 cancelling = false
             )
@@ -1088,19 +1097,16 @@ class AxingViewModel @Inject constructor(
             (current.messages.lastOrNull { it is AxingMessage.Assistant }
                 as? AxingMessage.Assistant)?.answer?.capability ?: inferCapability(lastUser.text)
         }
-        // 执行任务 / 数据查询 / 视频字幕已下线：历史消息仍可查看，但不再重新发起
-        if (!community && (
-                capability == AxingCapability.ACT ||
-                    capability == AxingCapability.DATA ||
-                    capability == AxingCapability.SUBTITLE
-                )
-        ) {
-            notify("「${capability.label}」已下线，无法重新生成")
-            return
-        }
         if (!community && !ensureUnlockedCourse(capability)) return
         // 社区会话的首条消息带着「我正在看社区帖子《…》。」前缀，重问时去掉前缀再提交
         val question = if (community) stripCommunityPrefix(lastUser.text) else lastUser.text
+        // 重新生成同样要拦住未购课程内容，不能靠重试绕过选课限制
+        if (!community && capability.needsCourse) {
+            mentionedLockedCourse(question, current.courses)?.let { locked ->
+                update { it.copy(lockedCoursePrompt = locked) }
+                return
+            }
+        }
         replyJob?.cancel()
         update {
             it.copy(
@@ -1109,13 +1115,10 @@ class AxingViewModel @Inject constructor(
                 },
                 isThinking = true,
                 thinkingLabel = thinkingLabelOf(capability),
-                streamingText = "",
-                liveSteps = emptyList(),
-                liveNote = null,
                 activeTaskId = 0
             )
         }
-        dispatch(question, capability, lastUser.images, typed = question, retry = true)
+        dispatch(question, capability, lastUser.images, typed = question)
     }
 
     /** 回答卡上的「做成 PPT」：用当前课程生成，不需要用户再输入 */
@@ -1174,8 +1177,7 @@ class AxingViewModel @Inject constructor(
         text: String,
         capability: AxingCapability,
         images: List<String>,
-        typed: String = "",
-        retry: Boolean = false
+        typed: String = ""
     ) {
         launchAnswer {
             if (capability == AxingCapability.COMMUNITY) {
@@ -1183,18 +1185,11 @@ class AxingViewModel @Inject constructor(
                 return@launchAnswer
             }
             if (images.isNotEmpty()) {
-                // 带图提问统一走课程问答：流式也支持图片（后端 /chat/stream 收 imageUrls）
+                // 带图提问统一走课程问答：后端 /chat 接收 imageUrls
                 answerChat(text, AxingCapability.QA, images)
                 return@launchAnswer
             }
             when (capability) {
-                AxingCapability.ACT -> answerAct(
-                    goal = text,
-                    // 重新生成时换一个幂等键，避免命中 5 分钟内的旧任务
-                    idempotencyKey = if (retry) "app-${System.currentTimeMillis()}" else ""
-                )
-                AxingCapability.DATA -> answerSql(text)
-                AxingCapability.SUBTITLE -> answerSubtitle()
                 AxingCapability.VIDEO -> answerVideo()
                 AxingCapability.PPT -> answerPpt(typed.ifBlank { text })
                 AxingCapability.STUDY -> answerStudy()
@@ -1215,9 +1210,6 @@ class AxingViewModel @Inject constructor(
                 update {
                     it.copy(
                         isThinking = false,
-                        streamingText = "",
-                        liveSteps = emptyList(),
-                        liveNote = null,
                         activeTaskId = 0,
                         messages = it.messages + AxingMessage.Error(e.readableMessage())
                     )
@@ -1230,9 +1222,6 @@ class AxingViewModel @Inject constructor(
         update {
             it.copy(
                 isThinking = false,
-                streamingText = "",
-                liveSteps = emptyList(),
-                liveNote = null,
                 activeTaskId = 0,
                 cancelling = false,
                 messages = it.messages + AxingMessage.Assistant(answer)
@@ -1244,9 +1233,6 @@ class AxingViewModel @Inject constructor(
         AxingCapability.VIDEO -> "正在分析视频…"
         AxingCapability.PPT -> "正在生成幻灯片…"
         AxingCapability.STUDY -> "正在统计学习数据…"
-        AxingCapability.ACT -> "阿星正在执行任务…"
-        AxingCapability.DATA -> "正在查询数据…"
-        AxingCapability.SUBTITLE -> "正在转写字幕…"
         AxingCapability.COMMUNITY -> "阿星正在检索社区帖子…"
         AxingCapability.SUMMARY, AxingCapability.QA -> "阿星正在整理回答…"
     }
@@ -1268,22 +1254,12 @@ class AxingViewModel @Inject constructor(
         // 逐张上传，任意一张失败即中止（后端要求地址必须来自本平台 OSS）
         val imageUrls = buildList { imageUris.forEach { add(uploadChatImage(it)) } }
 
-        val result = if (_state.value.streamingReply) {
-            agentRepository.chatStreaming(
-                question = text,
-                courseId = course?.id?.takeIf { it > 0 },
-                sessionId = sessionId,
-                imageUrls = imageUrls,
-                onDelta = { partial -> update { it.copy(streamingText = partial) } }
-            )
-        } else {
-            agentRepository.chat(
-                question = text,
-                courseId = course?.id?.takeIf { it > 0 },
-                sessionId = sessionId,
-                imageUrls = imageUrls
-            )
-        }
+        val result = agentRepository.chat(
+            question = text,
+            courseId = course?.id?.takeIf { it > 0 },
+            sessionId = sessionId,
+            imageUrls = imageUrls
+        )
 
         if (result.answer.isBlank() && result.refs.isEmpty() && result.memoryCandidates.isEmpty()) {
             throw ApiException(-1, "阿星没有返回内容，请换个问法再试")
@@ -1291,8 +1267,7 @@ class AxingViewModel @Inject constructor(
         update {
             it.copy(
                 sessionId = result.sessionId.takeIf { id -> id > 0 } ?: it.sessionId,
-                sessionScene = if (sessionId != null) it.sessionScene else "course",
-                streamingText = ""
+                sessionScene = if (sessionId != null) it.sessionScene else "course"
             )
         }
         val blocks = buildList {
@@ -1339,8 +1314,7 @@ class AxingViewModel @Inject constructor(
         update {
             it.copy(
                 sessionId = result.sessionId.takeIf { id -> id > 0 } ?: it.sessionId,
-                sessionScene = "community",
-                streamingText = ""
+                sessionScene = "community"
             )
         }
         val blocks = buildList {
@@ -1354,207 +1328,6 @@ class AxingViewModel @Inject constructor(
                 heading = null,
                 blocks = blocks,
                 caption = if (result.refs.isNotEmpty()) "来源：社区帖子检索" else null
-            )
-        )
-    }
-
-    /**
-     * 执行型智能体：提交目标 → 轮询步骤 → 展示过程与最终回答。
-     *
-     * 后端 RUNNING 期间就能拿到已完成步骤，所以边轮询边更新 [AxingUiState.liveSteps]，
-     * 让用户看到「查课程原文 → 查社区帖子 → 生成 PPT」的真实过程。
-     */
-    private suspend fun answerAct(goal: String, idempotencyKey: String = "") {
-        val start = agentRepository.act(
-            goal = goal,
-            sessionId = continuationId("act", "chat"),
-            maxSteps = 8,
-            idempotencyKey = idempotencyKey
-        )
-        update {
-            it.copy(
-                sessionId = start.sessionId.takeIf { id -> id > 0 } ?: it.sessionId,
-                sessionScene = "act",
-                activeTaskId = start.taskId,
-                thinkingLabel = if (start.idempotent) "接管 5 分钟内提交过的任务…" else "阿星正在执行任务…",
-                liveSteps = emptyList(),
-                liveNote = null
-            )
-        }
-        val detail = try {
-            agentRepository.awaitAct(start.taskId) { current ->
-                applyActProgress(current)
-            }
-        } finally {
-            update { it.copy(activeTaskId = 0) }
-        }
-
-        val course = _state.value.course
-        val blocks = buildList {
-            val steps = detail.steps.map(::toStepUi)
-            if (steps.isNotEmpty()) add(AxingBlock.Steps(steps, actStepNote(detail)))
-            when {
-                detail.status == AgentTaskDto.STATUS_CANCELED ->
-                    add(AxingBlock.Paragraph("已停止执行，已完成的步骤保留在下面。"))
-                detail.answer.isNotBlank() -> add(AxingBlock.Paragraph(detail.answer))
-                detail.status == AgentTaskDto.STATUS_FAILED ->
-                    add(AxingBlock.Paragraph(detail.errorMsg.ifBlank { "任务执行失败，请稍后重试" }))
-            }
-            // act 里调过 generate_ppt 时也还原成卡片，避免答复里只剩一个 OSS 下载链接
-            addActPptDeck(detail.steps)
-            addRefBlocks(detail.refs)
-        }
-        pushAnswer(
-            AxingAnswer(
-                capability = AxingCapability.ACT,
-                course = course,
-                heading = when (detail.status) {
-                    AgentTaskDto.STATUS_CANCELED -> "已取消执行"
-                    AgentTaskDto.STATUS_FAILED -> "执行未完成"
-                    else -> null
-                },
-                blocks = blocks,
-                caption = actCaption(detail)
-            )
-        )
-    }
-
-    private fun applyActProgress(detail: AgentActDetail) {
-        update {
-            it.copy(
-                liveSteps = detail.steps.map(::toStepUi),
-                liveNote = detail.currentStep.takeIf { step -> step.isNotBlank() },
-                thinkingLabel = detail.currentStep.takeIf { step -> step.isNotBlank() }
-                    ?: "阿星正在执行任务…"
-            )
-        }
-    }
-
-    private fun actStepNote(detail: AgentActDetail): String? = when {
-        detail.status == AgentTaskDto.STATUS_CANCELED -> "任务已取消，以上为已完成步骤"
-        detail.truncated -> "已达到执行上限，结果可能不完整"
-        detail.degraded && detail.degradeReason.isNotBlank() -> detail.degradeReason
-        else -> null
-    }
-
-    private fun actCaption(detail: AgentActDetail): String? = buildString {
-        if (detail.maxSteps > 0) {
-            append("推理 ${detail.rounds}/${detail.maxSteps} 轮")
-            if (detail.toolCallCount > 0) append(" · 工具调用 ${detail.toolCallCount} 次")
-        }
-        if (detail.errorCode.isNotBlank()) {
-            if (isNotEmpty()) append(" · ")
-            append(detail.errorCode)
-        }
-    }.ifBlank { null }
-
-    /** SQL 数据查询：只读视图，结果落 table 消息 */
-    private suspend fun answerSql(question: String) {
-        val result = agentRepository.sqlAsk(question, continuationId("sql", "chat"))
-        if (result.sessionId > 0) {
-            update { it.copy(sessionId = result.sessionId, sessionScene = "sql") }
-        }
-        val blocks = buildList {
-            if (result.answer.isNotBlank()) add(AxingBlock.Paragraph(result.answer))
-            if (result.headers.isNotEmpty()) {
-                add(
-                    AxingBlock.Table(
-                        AxingTable(
-                            headers = result.headers,
-                            rows = result.rows.take(TABLE_PREVIEW_ROWS),
-                            rowCount = result.rowCount,
-                            sql = result.sql,
-                            error = result.error
-                        )
-                    )
-                )
-            } else if (result.error) {
-                add(AxingBlock.Paragraph("查询没有通过只读视图校验，请换个问法。"))
-            } else {
-                add(AxingBlock.Paragraph("没有查询到符合条件的数据。"))
-            }
-        }
-        pushAnswer(
-            AxingAnswer(
-                capability = AxingCapability.DATA,
-                course = null,
-                heading = "数据查询结果",
-                blocks = blocks,
-                caption = if (result.rows.isNotEmpty()) {
-                    "结果来自只读统计视图 · 共 ${result.rowCount} 行，列表最多展示 $TABLE_PREVIEW_ROWS 行"
-                } else {
-                    "结果来自只读统计视图"
-                }
-            )
-        )
-    }
-
-    /** 视频字幕：只跑 ASR，输出 SRT/VTT 直链 */
-    private suspend fun answerSubtitle(force: Boolean = false) {
-        val videoId = _state.value.videoId
-        if (videoId <= 0) {
-            pushAnswer(
-                AxingAnswer(
-                    capability = AxingCapability.SUBTITLE,
-                    course = _state.value.course,
-                    heading = null,
-                    blocks = listOf(
-                        AxingBlock.Paragraph(
-                            "生成字幕需要带上具体小节：打开课程视频，点右上角的「问阿星」，" +
-                                "我就能对这一节做语音识别并生成 SRT / VTT 字幕。"
-                        )
-                    )
-                )
-            )
-            return
-        }
-        val start = agentRepository.startVideoSubtitle(
-            videoId = videoId,
-            sessionId = continuationId("video", "chat"),
-            force = force
-        )
-        update {
-            it.copy(
-                sessionId = start.sessionId.takeIf { id -> id > 0 } ?: it.sessionId,
-                sessionScene = "video",
-                activeTaskId = start.taskId,
-                thinkingLabel = "正在转写字幕…"
-            )
-        }
-        val task = try {
-            agentRepository.awaitTask(start.taskId) { current ->
-                update { it.copy(thinkingLabel = progressLabel("正在转写字幕", current.progress)) }
-            }
-        } finally {
-            update { it.copy(activeTaskId = 0) }
-        }
-        if (task.status == AgentTaskDto.STATUS_CANCELED) {
-            pushAnswer(
-                AxingAnswer(
-                    capability = AxingCapability.SUBTITLE,
-                    course = _state.value.course,
-                    heading = "已取消字幕生成",
-                    blocks = listOf(AxingBlock.Paragraph("已停止语音识别，可以重新发起。"))
-                )
-            )
-            return
-        }
-        if (!task.isSuccess) {
-            throw ApiException(-1, task.errorMsg.ifBlank { "字幕生成失败，请稍后重试" })
-        }
-        val subtitle = AgentRepository.parseSubtitle(task.outputJson)
-            ?: throw ApiException(-1, "字幕结果为空")
-        pushAnswer(
-            AxingAnswer(
-                capability = AxingCapability.SUBTITLE,
-                course = _state.value.course,
-                heading = "《${subtitle.videoTitle.ifBlank { "当前视频" }}》字幕",
-                blocks = listOf(AxingBlock.SubtitleCard(subtitle.toUiSubtitle())),
-                caption = if (subtitle.cached) {
-                    "命中已生成的字幕，没有重新转写。"
-                } else {
-                    "由视频语音识别生成${if (subtitle.subtitleSegments > 0) "，共 ${subtitle.subtitleSegments} 句" else ""}。"
-                }
             )
         )
     }
@@ -1751,10 +1524,7 @@ class AxingViewModel @Inject constructor(
 
     // ------------------------------------------------------------ 历史消息还原
 
-    private fun AgentMessageDto.toUiMessage(
-        scene: String,
-        actSteps: Map<Long, List<AgentTaskStepDto>> = emptyMap()
-    ): AxingMessage? = when (role) {
+    private fun AgentMessageDto.toUiMessage(scene: String): AxingMessage? = when (role) {
         "user" -> AxingMessage.User(
             // 社区会话首条消息带着「我正在看社区帖子《…》。」前缀，气泡里只展示真正的问题
             text = if (scene == "community") stripCommunityPrefix(content) else content,
@@ -1765,7 +1535,7 @@ class AxingViewModel @Inject constructor(
                 capability = capabilityOf(scene, contentType, task?.taskType),
                 course = null,
                 heading = null,
-                blocks = messageBlocks(this, scene, actSteps),
+                blocks = messageBlocks(this, scene),
                 caption = null
             )
         )
@@ -1777,39 +1547,18 @@ class AxingViewModel @Inject constructor(
             taskType == AgentTaskDto.TYPE_PPT || scene == "ppt" -> AxingCapability.PPT
             taskType == AgentTaskDto.TYPE_VIDEO_SUMMARY ||
                 taskType == AgentTaskDto.TYPE_VIDEO_SUBTITLE || scene == "video" -> AxingCapability.VIDEO
-            taskType == AgentTaskDto.TYPE_ACT || scene == "act" -> AxingCapability.ACT
-            scene == "sql" || contentType == "table" -> AxingCapability.DATA
             scene == "community" -> AxingCapability.COMMUNITY
             else -> AxingCapability.QA
         }
 
     private fun messageBlocks(
         message: AgentMessageDto,
-        scene: String,
-        actSteps: Map<Long, List<AgentTaskStepDto>> = emptyMap()
+        scene: String
     ): List<AxingBlock> = buildList {
-        if (message.contentType == "table") {
-            val snapshot = AgentRepository.parseSqlSnapshot(message.resultJson)
-            if (message.content.isNotBlank()) add(AxingBlock.Paragraph(message.content))
-            if (snapshot != null && snapshot.headers.isNotEmpty()) {
-                add(
-                    AxingBlock.Table(
-                        AxingTable(
-                            headers = snapshot.headers,
-                            rows = snapshot.rows.take(TABLE_PREVIEW_ROWS),
-                            rowCount = snapshot.rowCount,
-                            sql = snapshot.sql,
-                            error = snapshot.error
-                        )
-                    )
-                )
-            }
-            return@buildList
-        }
         if (message.contentType == "task") {
             val task = message.task
             if (task != null) {
-                addTaskResultBlocks(task, actSteps[task.taskId].orEmpty())
+                addTaskResultBlocks(task)
             } else if (message.content.isNotBlank()) {
                 add(AxingBlock.Paragraph(message.content))
             }
@@ -1817,21 +1566,9 @@ class AxingViewModel @Inject constructor(
         }
         if (message.content.isNotBlank()) add(AxingBlock.Paragraph(message.content))
         addRefBlocks(message.refs)
-        if (scene == "act") {
-            // 老数据没有 refs 字段时，从 outputJson 里再补一次
-            message.task?.outputJson?.let { raw ->
-                val output = AgentRepository.parseActOutput(raw)
-                if (output != null && output.refs.isNotEmpty() && message.refs.isEmpty()) {
-                    addRefBlocks(output.refs)
-                }
-            }
-        }
     }
 
-    private fun MutableList<AxingBlock>.addTaskResultBlocks(
-        task: AgentTaskDto,
-        steps: List<AgentTaskStepDto> = emptyList()
-    ) {
+    private fun MutableList<AxingBlock>.addTaskResultBlocks(task: AgentTaskDto) {
         val title = taskTitle(task.taskType)
         when (task.status) {
             AgentTaskDto.STATUS_SUCCESS -> when (task.taskType) {
@@ -1872,23 +1609,6 @@ class AxingViewModel @Inject constructor(
                         add(taskCardBlock(title, task, "结果解析失败"))
                     }
                 }
-                AgentTaskDto.TYPE_ACT -> {
-                    val output = AgentRepository.parseActOutput(task.outputJson)
-                    if (steps.isNotEmpty()) {
-                        add(AxingBlock.Steps(steps.map(::toStepUi)))
-                    }
-                    if (output != null) {
-                        if (output.answer.isNotBlank()) add(AxingBlock.Paragraph(output.answer))
-                        // 历史消息同样还原 act 里生成的 PPT 卡片
-                        addActPptDeck(steps)
-                        addRefBlocks(output.refs)
-                        if (output.truncated) {
-                            add(AxingBlock.Paragraph("已达到执行上限，结果可能不完整。"))
-                        }
-                    } else {
-                        add(taskCardBlock(title, task, "结果解析失败"))
-                    }
-                }
                 else -> add(taskCardBlock(title, task, ""))
             }
             AgentTaskDto.STATUS_FAILED ->
@@ -1898,21 +1618,6 @@ class AxingViewModel @Inject constructor(
             else ->
                 add(taskCardBlock(title, task, "任务处理中，完成后可在此查看"))
         }
-    }
-
-    /**
-     * 执行型智能体里如果调用过 `generate_ppt`，它的 observation 结构和 `/ppt/generate`
-     * 的 outputJson 一致（url / fileName / pageCount / slides / outline），
-     * 这里直接复用 [AgentRepository.parsePpt] 还原 PPT 卡片，
-     * 否则用户只能在答复正文里看到一个 OSS 下载链接。
-     */
-    private fun MutableList<AxingBlock>.addActPptDeck(steps: List<AgentTaskStepDto>) {
-        val step = steps.lastOrNull { step ->
-            step.isObservation && step.toolName == GENERATE_PPT && step.status == "ok"
-        } ?: return
-        val ppt = AgentRepository.parsePpt(step.observationJson) ?: return
-        if (ppt.slides.isEmpty() && ppt.url.isBlank()) return
-        add(AxingBlock.Deck(ppt.toDeck(null)))
     }
 
     private fun taskCardBlock(title: String, task: AgentTaskDto, detail: String): AxingBlock =
@@ -1929,7 +1634,6 @@ class AxingViewModel @Inject constructor(
         AgentTaskDto.TYPE_PPT -> "PPT 生成"
         AgentTaskDto.TYPE_VIDEO_SUMMARY -> "视频总结"
         AgentTaskDto.TYPE_VIDEO_SUBTITLE -> "视频字幕"
-        AgentTaskDto.TYPE_ACT -> "执行任务"
         else -> "异步任务"
     }
 
@@ -1962,101 +1666,6 @@ class AxingViewModel @Inject constructor(
             )
         }
     }
-
-    // ------------------------------------------------------------ 步骤 / 进度
-
-    private fun toStepUi(step: AgentTaskStepDto): AxingStepUi {
-        val kind = when {
-            step.isThought -> "thought"
-            step.isTool -> "tool"
-            step.isObservation -> "observation"
-            else -> "other"
-        }
-        val title = when (kind) {
-            "thought" -> "思考下一步"
-            "tool" -> "调用「${toolLabel(step.toolName)}」"
-            "observation" -> "「${toolLabel(step.toolName)}」返回"
-            else -> "执行步骤"
-        }
-        return AxingStepUi(
-            seq = step.seq,
-            kind = kind,
-            title = title,
-            detail = stepDetail(step),
-            status = step.status,
-            elapsedText = step.elapsedMs?.takeIf { it > 0 }?.let { formatMillis(it) }.orEmpty()
-        )
-    }
-
-    private fun stepDetail(step: AgentTaskStepDto): String = when {
-        step.isObservation -> observationText(step.observationJson)
-        step.isTool -> argsText(step.argsJson)
-        // thought 的意图由后端落进 argsJson 的 content 字段
-        step.isThought -> argsText(step.argsJson)
-        else -> ""
-    }
-
-    /** observationJson 是字符串：优先给摘要/回答/错误原因，隐藏 sql 之类审计字段 */
-    private fun observationText(raw: String): String {
-        val obj = parseJsonObject(raw) ?: return ""
-        val ok = (obj["ok"] as? JsonPrimitive)?.content == "true"
-        if (!ok) {
-            val message = (obj["errorMsg"] as? JsonPrimitive)?.content.orEmpty()
-                .ifBlank { (obj["message"] as? JsonPrimitive)?.content.orEmpty() }
-            val hint = (obj["hint"] as? JsonPrimitive)?.content.orEmpty()
-            return listOf(message, hint).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "工具调用失败" }
-        }
-        val preferred = listOf("summary", "answer", "courses", "posts", "memoryId", "url", "fileName")
-        val parts = preferred.mapNotNull { key ->
-            when (val value = obj[key]) {
-                null -> null
-                is JsonPrimitive -> value.content.takeIf { it.isNotBlank() }
-                is JsonArray -> "${value.size} 条"
-                is JsonObject -> null
-                else -> null
-            }
-        }
-        return parts.joinToString(" · ").take(160)
-    }
-
-    /**
-     * argsJson 只展示关键参数。
-     *
-     * thought 步骤的 argsJson 只有 `content`（模型这一步想做什么），
-     * 单独处理，避免拼成 `content=...` 反而不好读。
-     */
-    private fun argsText(raw: String): String {
-        val obj = parseJsonObject(raw) ?: return ""
-        (obj["content"] as? JsonPrimitive)?.content
-            ?.trim()
-            ?.takeIf { it.isNotBlank() }
-            ?.let { return it.take(160) }
-        val keys = listOf("query", "question", "goal", "topic", "videoId", "maxPages", "pages")
-        val parts = keys.mapNotNull { key ->
-            (obj[key] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }?.let { "$key=$it" }
-        }
-        return parts.joinToString("，").take(160)
-    }
-
-    private fun parseJsonObject(raw: String): JsonObject? {
-        if (raw.isBlank()) return null
-        return runCatching {
-            com.github.learningplatform.core.network.AppJson.parseToJsonElement(raw) as? JsonObject
-        }.getOrNull()
-    }
-
-    private fun toolLabel(name: String): String = when (name) {
-        "search_course" -> "检索课程资料"
-        "ask_community" -> "检索社区帖子"
-        "query_learning_stats" -> "查询学习统计"
-        "summarize_video" -> "总结视频"
-        "generate_ppt" -> "生成 PPT"
-        "save_memory" -> "保存记忆"
-        else -> name.ifBlank { "工具" }
-    }
-
-    private fun formatMillis(millis: Int): String =
-        if (millis >= 1000) String.format("%.1fs", millis / 1000f) else "${millis}ms"
 
     private fun progressLabel(prefix: String, progress: Int): String =
         if (progress > 0) "$prefix $progress%" else "$prefix…"
@@ -2195,14 +1804,8 @@ class AxingViewModel @Inject constructor(
         /** 「我的课程」最多翻 5 页（500 门）用于课程列表的锁标，避免异常数据死循环 */
         const val MY_COURSES_MAX_PAGES = 5
 
-        /** 表格消息后端只存前 20 行 */
-        const val TABLE_PREVIEW_ROWS = 20
-
         /** 长期记忆单条上限（超出后端截断） */
         const val MEMORY_MAX_LENGTH = 500
-
-        /** act 白名单里的 PPT 工具名，用于从步骤 observation 还原卡片 */
-        const val GENERATE_PPT = "generate_ppt"
 
         /** 「把 X 做成一份 PPT」里的动宾尾巴，生成主题时要剥掉 */
         val PPT_SUFFIX = Regex(

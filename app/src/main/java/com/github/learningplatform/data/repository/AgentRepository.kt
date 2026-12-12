@@ -1,4 +1,4 @@
-package com.github.learningplatform.data.repository
+﻿package com.github.learningplatform.data.repository
 
 import com.github.learningplatform.core.network.ApiException
 import com.github.learningplatform.core.network.AppJson
@@ -11,10 +11,6 @@ import com.github.learningplatform.core.network.okBody
 import com.github.learningplatform.core.network.payload
 import com.github.learningplatform.core.network.str
 import com.github.learningplatform.data.remote.AgentApi
-import com.github.learningplatform.data.remote.AgentStreamClient
-import com.github.learningplatform.data.remote.AgentStreamEvent
-import com.github.learningplatform.data.remote.dto.AgentActDetail
-import com.github.learningplatform.data.remote.dto.AgentActOutput
 import com.github.learningplatform.data.remote.dto.AgentChatResult
 import com.github.learningplatform.data.remote.dto.AgentMemoryCandidate
 import com.github.learningplatform.data.remote.dto.AgentMemoryDto
@@ -26,12 +22,9 @@ import com.github.learningplatform.data.remote.dto.AgentPptSlideDto
 import com.github.learningplatform.data.remote.dto.AgentRef
 import com.github.learningplatform.data.remote.dto.AgentSessionDto
 import com.github.learningplatform.data.remote.dto.AgentSessionPage
-import com.github.learningplatform.data.remote.dto.AgentSqlResult
 import com.github.learningplatform.data.remote.dto.AgentSubtitleDto
 import com.github.learningplatform.data.remote.dto.AgentTaskDto
 import com.github.learningplatform.data.remote.dto.AgentTaskStart
-import com.github.learningplatform.data.remote.dto.AgentTaskStepDto
-import com.github.learningplatform.data.remote.dto.AgentTaskSteps
 import com.github.learningplatform.data.remote.dto.AgentVideoSummaryDto
 import java.io.File
 import java.text.SimpleDateFormat
@@ -67,8 +60,7 @@ import okhttp3.RequestBody.Companion.asRequestBody
  */
 @Singleton
 class AgentRepository @Inject constructor(
-    private val agentApi: AgentApi,
-    private val streamClient: AgentStreamClient
+    private val agentApi: AgentApi
 ) {
 
     // ------------------------------------------------------------ 问答
@@ -90,44 +82,6 @@ class AgentRepository @Inject constructor(
         return agentApi.chat(body).okBody().toChatResult()
     }
 
-    /** 一次性问答：不建会话、不落消息（纯代理，含长期记忆注入） */
-    suspend fun chatAsk(
-        question: String,
-        courseId: Long? = null,
-        imageUrls: List<String> = emptyList()
-    ): AgentChatResult {
-        val body = buildJsonObject {
-            put("question", question)
-            if (courseId != null && courseId > 0) put("courseId", courseId)
-            if (imageUrls.isNotEmpty()) {
-                put("imageUrls", JsonArray(imageUrls.map { JsonPrimitive(it) }))
-            }
-        }
-        return agentApi.chatAsk(body).okBody().toChatResult()
-    }
-
-    /** 流式问答提交：返回 requestId 与 sessionId，内容走 WebSocket */
-    suspend fun startStream(
-        question: String,
-        courseId: Long?,
-        sessionId: Long?,
-        imageUrls: List<String> = emptyList()
-    ): AgentChatResult {
-        val body = buildJsonObject {
-            if (question.isNotBlank()) put("question", question)
-            if (courseId != null && courseId > 0) put("courseId", courseId)
-            if (sessionId != null && sessionId > 0) put("sessionId", sessionId)
-            if (imageUrls.isNotEmpty()) {
-                put("imageUrls", JsonArray(imageUrls.map { JsonPrimitive(it) }))
-            }
-        }
-        val p = agentApi.chatStream(body).okBody().payload()
-        return AgentChatResult(
-            requestId = p.str("requestId"),
-            sessionId = p.long("sessionId")
-        )
-    }
-
     /**
      * 社区问答。
      *
@@ -143,78 +97,6 @@ class AgentRepository @Inject constructor(
         return agentApi.communityAsk(body).okBody().toChatResult()
     }
 
-    /**
-     * 流式课程问答。
-     *
-     * 先建 WebSocket 并订阅 `user:{userId}`，再 POST `/chat/stream` 拿 requestId，
-     * 然后按 `agent.delta` 增量回调，`agent.done` 收尾。
-     *
-     * WebSocket 连不上（未登录、被网关拦截、服务端未开）时**回退到同步 `/chat`**：
-     * 此时还没有落用户消息，回退不会产生重复。
-     */
-    suspend fun chatStreaming(
-        question: String,
-        courseId: Long?,
-        sessionId: Long?,
-        imageUrls: List<String> = emptyList(),
-        onDelta: (String) -> Unit = {}
-    ): AgentChatResult {
-        val stream = runCatching { streamClient.open() }.getOrNull()
-            ?: return chat(question, courseId, sessionId, imageUrls)
-        try {
-            val start = startStream(question, courseId, sessionId, imageUrls)
-            if (start.requestId.isBlank()) {
-                throw ApiException(-1, "流式问答初始化失败，请重试")
-            }
-            val text = StringBuilder()
-            val terminal = withTimeoutOrNull(STREAM_TIMEOUT_MILLIS) {
-                stream.flow(start.requestId)
-                    .onEach { event ->
-                        if (event is AgentStreamEvent.Delta) {
-                            text.append(event.content)
-                            onDelta(text.toString())
-                        }
-                    }
-                    .first { it is AgentStreamEvent.Done || it is AgentStreamEvent.Error }
-            }
-            if (terminal == null) {
-                throw ApiException(-1, "流式回答超时，请重试")
-            }
-            when (terminal) {
-                is AgentStreamEvent.Done -> return AgentChatResult(
-                    sessionId = terminal.sessionId.takeIf { it > 0 } ?: start.sessionId,
-                    messageId = terminal.messageId,
-                    answer = cleanAnswer(terminal.answer.ifBlank { text.toString() }),
-                    refs = terminal.refs
-                )
-                is AgentStreamEvent.Error -> throw ApiException(-1, terminal.message)
-                else -> throw ApiException(-1, "流式回答失败，请重试")
-            }
-        } finally {
-            stream.close()
-        }
-    }
-
-    /** SQL 问答：落一条 table 消息，返回结果集与一句话结论 */
-    suspend fun sqlAsk(question: String, sessionId: Long?): AgentSqlResult {
-        val body = buildJsonObject {
-            put("question", question)
-            if (sessionId != null && sessionId > 0) put("sessionId", sessionId)
-        }
-        val p = agentApi.sqlAsk(body).okBody().payload()
-        val (headers, rows) = tableOf(p.lookup("rows"))
-        return AgentSqlResult(
-            answer = cleanAnswer(p.str("answer")),
-            sql = p.str("sql"),
-            headers = headers,
-            rows = rows,
-            rowCount = p.int("rowCount"),
-            error = p.bool("error"),
-            sessionId = p.long("sessionId"),
-            messageId = p.long("messageId")
-        )
-    }
-
     // ------------------------------------------------------------ 异步任务
 
     /** 提交视频总结，返回任务与落库的会话/消息 ID */
@@ -222,18 +104,6 @@ class AgentRepository @Inject constructor(
         parseTaskStart(agentApi.videoSummary(buildJsonObject {
             put("videoId", videoId)
             if (sessionId != null && sessionId > 0) put("sessionId", sessionId)
-        }).okBody().payload())
-
-    /** 提交视频字幕（只跑 ASR，不调用大模型）；force=true 强制重转 */
-    suspend fun startVideoSubtitle(
-        videoId: Long,
-        sessionId: Long? = null,
-        force: Boolean = false
-    ): AgentTaskStart =
-        parseTaskStart(agentApi.videoSubtitle(buildJsonObject {
-            put("videoId", videoId)
-            if (sessionId != null && sessionId > 0) put("sessionId", sessionId)
-            if (force) put("force", true)
         }).okBody().payload())
 
     /**
@@ -271,43 +141,11 @@ class AgentRepository @Inject constructor(
         return parseTaskStart(agentApi.pptGenerate(body).okBody().payload())
     }
 
-    /** 提交执行型智能体目标（异步）：`{goal, sessionId?, maxSteps?, idempotencyKey?}` */
-    suspend fun act(
-        goal: String,
-        sessionId: Long? = null,
-        maxSteps: Int = 8,
-        idempotencyKey: String = ""
-    ): AgentTaskStart {
-        val trimmed = goal.trim()
-        if (trimmed.isEmpty()) throw ApiException(400, "目标不能为空")
-        if (trimmed.length > 500) {
-            throw ApiException(400, "目标最长 500 字（当前 ${trimmed.length} 字）")
-        }
-        val body = buildJsonObject {
-            put("goal", trimmed)
-            put("maxSteps", maxSteps.coerceIn(1, 10))
-            if (sessionId != null && sessionId > 0) put("sessionId", sessionId)
-            if (idempotencyKey.isNotBlank()) put("idempotencyKey", idempotencyKey)
-        }
-        return parseTaskStart(agentApi.act(body).okBody().payload())
-    }
-
+    /** 任务状态：`{task:{taskId,status,progress,outputJson,errorMsg}}` */
     suspend fun task(taskId: Long): AgentTaskDto {
         val p = agentApi.task(taskId).okBody().payload()
         val t = (p.lookup("task") as? JsonObject) ?: p
         return taskOf(t, taskId)
-    }
-
-    /** 任务步骤（RUNNING 期间也能拿到已完成步骤） */
-    suspend fun taskSteps(taskId: Long): AgentTaskSteps {
-        val p = agentApi.taskSteps(taskId).okBody().payload()
-        return AgentTaskSteps(
-            taskId = p.long("taskId", taskId),
-            status = p.str("status", AgentTaskDto.STATUS_PENDING),
-            progress = p.int("progress"),
-            currentStep = p.str("currentStep"),
-            steps = stepsOf(p.lookup("steps"))
-        )
     }
 
     /** 取消任务：已结束的任务返回 false，不报错 */
@@ -335,51 +173,6 @@ class AgentRepository @Inject constructor(
             if (current.isDone) return current
             if (System.currentTimeMillis() >= deadline) {
                 throw ApiException(-1, "生成超时，请稍后重试")
-            }
-            delay(pollMillis)
-        }
-    }
-
-    /** 执行型智能体详情：一次拿到任务、步骤、currentStep、answer、refs */
-    suspend fun actDetail(taskId: Long): AgentActDetail {
-        val p = agentApi.actDetail(taskId).okBody().payload()
-        val task = (p.lookup("task") as? JsonObject)?.let { taskOf(it, taskId) }
-        return AgentActDetail(
-            task = task,
-            status = p.str("status", task?.status ?: AgentTaskDto.STATUS_PENDING),
-            progress = p.int("progress", task?.progress ?: 0),
-            currentStep = p.str("currentStep"),
-            steps = stepsOf(p.lookup("steps")),
-            answer = cleanAnswer(p.str("answer")),
-            refs = refsOf(p.lookup("refs")),
-            rounds = p.int("rounds"),
-            maxSteps = p.int("maxSteps"),
-            toolCallCount = p.int("toolCallCount"),
-            truncated = p.bool("truncated"),
-            degraded = p.bool("degraded"),
-            degradeReason = p.str("degradeReason"),
-            errorCode = p.str("errorCode"),
-            errorMsg = task?.errorMsg.orEmpty()
-        )
-    }
-
-    /**
-     * 轮询 act 任务：每 2 秒拉一次步骤，RUNNING 期间就能把已完成步骤展示出来。
-     * 结束时返回最后一次详情（包含 answer / refs / 降级说明）。
-     */
-    suspend fun awaitAct(
-        taskId: Long,
-        pollMillis: Long = 2000,
-        timeoutMillis: Long = 320_000,
-        onUpdate: (AgentActDetail) -> Unit = {}
-    ): AgentActDetail {
-        val deadline = System.currentTimeMillis() + timeoutMillis
-        while (true) {
-            val detail = actDetail(taskId)
-            onUpdate(detail)
-            if (detail.isDone) return detail
-            if (System.currentTimeMillis() >= deadline) {
-                throw ApiException(-1, "任务执行超时，可在步骤面板查看已完成部分")
             }
             delay(pollMillis)
         }
@@ -529,20 +322,6 @@ class AgentRepository @Inject constructor(
         errorMsg = t.str("errorMsg")
     )
 
-    private fun stepsOf(element: JsonElement?): List<AgentTaskStepDto> =
-        (element as? JsonArray)?.mapNotNull { it as? JsonObject }?.map { row ->
-            AgentTaskStepDto(
-                seq = row.int("seq"),
-                stepType = row.str("stepType"),
-                toolName = row.str("toolName"),
-                argsJson = row.str("argsJson"),
-                observationJson = row.str("observationJson"),
-                status = row.str("status"),
-                errorCode = row.str("errorCode"),
-                elapsedMs = (row["elapsedMs"] as? JsonPrimitive)?.longOrNull?.toInt()
-            )
-        }.orEmpty()
-
     private fun JsonObject.toChatResult(): AgentChatResult {
         val p = payload()
         return AgentChatResult(
@@ -572,9 +351,6 @@ class AgentRepository @Inject constructor(
     }
 
     companion object {
-
-        /** 流式回答的最长等待：大模型首字 + 全文一般几十秒，留足余量 */
-        private const val STREAM_TIMEOUT_MILLIS = 180_000L
 
         /** 旧版回答结尾带 `[来源: 课程-章节]` 标记，refs 已单独展示，正文里去掉避免重复 */
         private val SOURCE_TAG = Regex("""\[来源[:：][^\]]*]""")
@@ -720,35 +496,7 @@ class AgentRepository @Inject constructor(
         }
 
         /** 执行型智能体的 outputJson：answer / refs / 轮次 / 截断说明 */
-        fun parseActOutput(outputJson: String): AgentActOutput? {
-            val obj = parseObject(outputJson) ?: return null
-            return AgentActOutput(
-                answer = cleanAnswer(obj.str("answer")),
-                refs = refsOf(obj["refs"]),
-                rounds = obj.int("rounds"),
-                maxSteps = obj.int("maxSteps"),
-                toolCallCount = obj.int("toolCallCount"),
-                truncated = obj.bool("truncated"),
-                degraded = obj.bool("degraded"),
-                degradeReason = obj.str("degradeReason"),
-                errorCode = obj.str("errorCode"),
-                errorMsg = obj.str("errorMessage")
-            )
-        }
-
         /** SQL 历史消息的 resultJson 快照：`{sql, rows, rowCount, error}` */
-        fun parseSqlSnapshot(resultJson: String): AgentSqlResult? {
-            val obj = parseObject(resultJson) ?: return null
-            val (headers, rows) = tableOf(obj["rows"])
-            return AgentSqlResult(
-                sql = obj.str("sql"),
-                headers = headers,
-                rows = rows,
-                rowCount = obj.int("rowCount"),
-                error = obj.bool("error")
-            )
-        }
-
         /** 表格：行是 JSON 对象，列顺序按首次出现顺序合并 */
         private fun tableOf(element: JsonElement?): Pair<List<String>, List<List<String>>> {
             val objects = (element as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()

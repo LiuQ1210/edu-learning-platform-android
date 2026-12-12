@@ -1,4 +1,4 @@
-package com.github.learningplatform.data.remote.dto
+﻿package com.github.learningplatform.data.remote.dto
 
 /**
  * 智能体接口的解析结果。
@@ -141,11 +141,10 @@ data class AgentTaskDto(
         const val TYPE_VIDEO_SUMMARY = "video_summary"
         const val TYPE_VIDEO_SUBTITLE = "video_subtitle"
         const val TYPE_PPT = "ppt"
-        const val TYPE_ACT = "act"
     }
 }
 
-/** 提交异步任务后的返回（summary / subtitle / ppt / act 共用） */
+/** 提交异步任务后的返回（summary / ppt 共用） */
 data class AgentTaskStart(
     val taskId: Long = 0,
     val status: String = AgentTaskDto.STATUS_PENDING,
@@ -153,66 +152,6 @@ data class AgentTaskStart(
     val messageId: Long = 0,
     /** act 命中幂等键时为 true，前端直接接管已有任务 */
     val idempotent: Boolean = false
-)
-
-/** 通用任务步骤轮询：GET /agent/tasks/{taskId}/steps */
-data class AgentTaskSteps(
-    val taskId: Long = 0,
-    val status: String = AgentTaskDto.STATUS_PENDING,
-    val progress: Int = 0,
-    val currentStep: String = "",
-    val steps: List<AgentTaskStepDto> = emptyList()
-)
-
-/** 执行型智能体详情：GET /agent/act/{taskId} */
-data class AgentActDetail(
-    val task: AgentTaskDto? = null,
-    val status: String = AgentTaskDto.STATUS_PENDING,
-    val progress: Int = 0,
-    val currentStep: String = "",
-    val steps: List<AgentTaskStepDto> = emptyList(),
-    val answer: String = "",
-    val refs: List<AgentRef> = emptyList(),
-    val rounds: Int = 0,
-    val maxSteps: Int = 0,
-    val toolCallCount: Int = 0,
-    /** 因步数 / 超时 / 连续失败提前结束，答案可能不完整 */
-    val truncated: Boolean = false,
-    val degraded: Boolean = false,
-    val degradeReason: String = "",
-    val errorCode: String = "",
-    val errorMsg: String = ""
-) {
-    val isDone: Boolean
-        get() = status == AgentTaskDto.STATUS_SUCCESS ||
-            status == AgentTaskDto.STATUS_FAILED ||
-            status == AgentTaskDto.STATUS_CANCELED
-}
-
-/** 执行型智能体的最终输出（task.outputJson 解析结果，历史还原用） */
-data class AgentActOutput(
-    val answer: String = "",
-    val refs: List<AgentRef> = emptyList(),
-    val rounds: Int = 0,
-    val maxSteps: Int = 0,
-    val toolCallCount: Int = 0,
-    val truncated: Boolean = false,
-    val degraded: Boolean = false,
-    val degradeReason: String = "",
-    val errorCode: String = "",
-    val errorMsg: String = ""
-)
-
-/** SQL 问答结果：表格 + 一句话结论 */
-data class AgentSqlResult(
-    val answer: String = "",
-    val sql: String = "",
-    val headers: List<String> = emptyList(),
-    val rows: List<List<String>> = emptyList(),
-    val rowCount: Int = 0,
-    val error: Boolean = false,
-    val sessionId: Long = 0,
-    val messageId: Long = 0
 )
 
 /** 长期记忆（用户级，跨会话生效） */
