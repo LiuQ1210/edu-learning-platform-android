@@ -90,63 +90,6 @@ class AgentParsingTest {
     }
 
     @Test
-    fun `act output splits course and post refs`() {
-        val json = """
-            {"answer":"已完成，PPT 地址：https://oss/1.pptx",
-             "refs":[
-               {"course":"MySQL 性能优化实战","chapter":"第一章 索引与执行计划"},
-               {"postId":211,"postTitle":"计算机网络3天速成","category":"计算机网络","excerpt":"…"}
-             ],
-             "rounds":4,"maxSteps":8,"toolCallCount":5,"truncated":false,"stepCount":11,
-             "status":"SUCCESS"}
-        """.trimIndent()
-
-        val output = AgentRepository.parseActOutput(json)
-        assertEquals(2, output?.refs?.size)
-        assertEquals(4, output?.rounds)
-        assertFalse(output?.truncated == true)
-        val courseRef = output?.refs?.first()
-        val postRef = output?.refs?.last()
-        assertTrue(courseRef?.isCourse == true)
-        assertFalse(courseRef?.isPost == true)
-        assertTrue(postRef?.isPost == true)
-        assertEquals(211L, postRef?.postId)
-        assertEquals("计算机网络", postRef?.category)
-    }
-
-    @Test
-    fun `act failed output keeps degrade reason`() {
-        val json = """
-            {"answer":"","refs":[],"rounds":8,"maxSteps":8,"truncated":true,
-             "status":"FAILED","errorCode":"STEP_LIMIT","degraded":true,
-             "degradeReason":"达到推理轮次上限，结果不完整","errorMessage":"已达到最大推理轮次 8"}
-        """.trimIndent()
-
-        val output = AgentRepository.parseActOutput(json)
-        assertTrue(output?.truncated == true)
-        assertEquals("STEP_LIMIT", output?.errorCode)
-        assertEquals("达到推理轮次上限，结果不完整", output?.degradeReason)
-    }
-
-    @Test
-    fun `sql snapshot builds ordered columns and string cells`() {
-        val json = """
-            {"sql":"SELECT course_name, cnt FROM v_agent_course_stat LIMIT 20",
-             "rows":[
-               {"course_name":"Java 入门","cnt":12},
-               {"course_name":"MySQL 实战","cnt":8}
-             ],
-             "rowCount":2,"error":false}
-        """.trimIndent()
-
-        val snapshot = AgentRepository.parseSqlSnapshot(json)
-        assertEquals(listOf("course_name", "cnt"), snapshot?.headers)
-        assertEquals(listOf(listOf("Java 入门", "12"), listOf("MySQL 实战", "8")), snapshot?.rows)
-        assertEquals(2, snapshot?.rowCount)
-        assertFalse(snapshot?.error == true)
-    }
-
-    @Test
     fun `course ref falls back to title and chapterTitle`() {
         val ref = AgentRef(courseId = 12, title = "MySQL 性能优化实战", chapterTitle = "第一章")
         assertTrue(ref.isCourse)
@@ -155,9 +98,13 @@ class AgentParsingTest {
     }
 
     @Test
-    fun `session scene label falls back to chat`() {
-        assertEquals("执行任务", com.github.learningplatform.ui.axing.sceneLabel("act"))
-        assertEquals("数据查询", com.github.learningplatform.ui.axing.sceneLabel("sql"))
+    fun `session scene label maps known scenes and falls back to chat`() {
+        assertEquals("课程问答", com.github.learningplatform.ui.axing.sceneLabel("course"))
+        assertEquals("社区问答", com.github.learningplatform.ui.axing.sceneLabel("community"))
+        assertEquals("PPT 生成", com.github.learningplatform.ui.axing.sceneLabel("ppt"))
+        assertEquals("视频总结", com.github.learningplatform.ui.axing.sceneLabel("video"))
+        // act / sql 执行链已下线，未知场景统一兜底为自由对话
+        assertEquals("自由对话", com.github.learningplatform.ui.axing.sceneLabel("act"))
         assertEquals("自由对话", com.github.learningplatform.ui.axing.sceneLabel("unknown"))
     }
 }
