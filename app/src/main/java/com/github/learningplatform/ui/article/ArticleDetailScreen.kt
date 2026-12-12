@@ -28,7 +28,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -64,13 +63,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.learningplatform.data.remote.dto.ArticleDetailDto
 import com.github.learningplatform.data.remote.dto.CommentDto
 import com.github.learningplatform.data.remote.dto.HotReplyDto
 import com.github.learningplatform.data.remote.dto.PostStatus
+import com.github.learningplatform.domain.model.ReportTarget
 import com.github.learningplatform.ui.axing.AxingAvatar
+import com.github.learningplatform.ui.axing.AxingPostComment
+import com.github.learningplatform.ui.axing.AxingPostContext
 import com.github.learningplatform.ui.axing.AxingPostSheet
+import com.github.learningplatform.ui.axing.htmlToPlainText
 import com.github.learningplatform.ui.common.Avatar
 import com.github.learningplatform.ui.common.BackTopBar
 import com.github.learningplatform.ui.common.WriteNoteDialog
@@ -83,6 +88,7 @@ import com.github.learningplatform.ui.common.SectionHeader
 import com.github.learningplatform.ui.common.TagChip
 import com.github.learningplatform.ui.common.formatCount
 import com.github.learningplatform.ui.nav.NavIcons
+import com.github.learningplatform.ui.report.ReportDialog
 import com.github.learningplatform.ui.theme.Divider
 import com.github.learningplatform.ui.theme.HighlightWash
 import com.github.learningplatform.ui.theme.surfaceWashBrush
@@ -105,8 +111,8 @@ fun ArticleDetailScreen(
     articleId: Long,
     onBack: () -> Unit,
     onOpenAuthor: (Long) -> Unit,
-    onEdit: (Long) -> Unit,
     onOpenTag: (Long) -> Unit,
+    onEdit: (Long) -> Unit,
     viewModel: ArticleDetailViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -128,6 +134,10 @@ fun ArticleDetailScreen(
     var replyToName by remember { mutableStateOf<String?>(null) }
     // 问阿星弹层：内容按当前文章上下文提问
     var showAskAxing by remember { mutableStateOf(false) }
+    // 举报弹层：帖子 / 评论 / 二级回复共用，为空时不显示
+    var reportTarget by remember { mutableStateOf<ReportTarget?>(null) }
+    // 右上角「更多」菜单（当前只有举报）
+    var moreMenuExpanded by remember { mutableStateOf(false) }
 
     // 只读态给一句轻提示（评论/点赞/收藏后端都要求已发布）
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -135,7 +145,21 @@ fun ArticleDetailScreen(
         android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
     }
 
-    LaunchedEffect(articleId) { viewModel.load(articleId) }
+    LaunchedEffect(articleId) { viewModel.loadIfNeeded(articleId) }
+
+    // 从编辑页返回时刷新正文：编辑保存会推进 ArticleEvents 版本号，
+    // 版本号记在 ViewModel 里，页面重新组合也不会丢。
+    val editLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(editLifecycleOwner, articleId) {
+        // 返回时页面可能是重新组合出来的，此时生命周期已经是 RESUMED，
+        // 只加 observer 会错过 ON_RESUME，所以先主动检查一次。
+        viewModel.refreshIfEdited()
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) viewModel.refreshIfEdited()
+        }
+        editLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { editLifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     // 帖子积分：正文加载后按「页面处于前台的秒数」计时，每满一个上报周期就把增量交给服务端，
     // 由服务端判断是否满 30 秒、是否已达每日上限。切后台不计时，避免把后台停留算成阅读。
@@ -177,7 +201,6 @@ fun ArticleDetailScreen(
         }
     }
 
-    var menuExpanded by remember { mutableStateOf(false) }
     // 本人查非已发布文章：评论/点赞/收藏接口都要求 status='0'，前端统一按只读处理
     val published = uiState.mineStatus == PostStatus.PUBLISHED
 
@@ -195,23 +218,40 @@ fun ArticleDetailScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(end = 2.dp)
                     ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .clickable {
-                                if (uiState.detail != null) showAskAxing = true
-                                else toast("文章还在加载，请稍候")
-                            }
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                    ) {
-                        AxingAvatar(size = 22.dp)
-                        Spacer(Modifier.width(4.dp))
+                    // 社区阿星只服务已发布帖子：草稿 / 待审核 / 下架内容不在社区索引里，
+                    // 后端检索不到，不给出会「问了也答不出」的入口。
+                    if (published) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable {
+                                    if (uiState.detail != null) showAskAxing = true
+                                    else toast("文章还在加载，请稍候")
+                                }
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                        ) {
+                            AxingAvatar(size = 22.dp)
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "问阿星",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Primary
+                            )
+                        }
+                    }
+                    // 自己的文章（含审核中/已驳回）都能继续编辑，改完重新送审
+                    if (uiState.isMine && uiState.detail != null) {
                         Text(
-                            text = "问阿星",
+                            text = "编辑",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Primary
+                            color = Primary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable { onEdit(articleId) }
+                                .padding(horizontal = 6.dp, vertical = 6.dp)
                         )
                     }
                     Text(
@@ -227,25 +267,35 @@ fun ArticleDetailScreen(
                             }
                             .padding(horizontal = 6.dp, vertical = 6.dp)
                     )
-                    Box {
-                        IconButton(onClick = { menuExpanded = true }) {
-                            Icon(NavIcons.MoreVert, contentDescription = "更多")
-                        }
-                        DropdownMenu(
-                            expanded = menuExpanded,
-                            onDismissRequest = { menuExpanded = false }
-                        ) {
-                            // 顶栏已有蓝色「记笔记」入口，这里不再重复放一个「写笔记」，
-                            // 两个入口调用的是同一个弹窗，留着只会让人以为功能不同。
-                            DropdownMenuItem(
-                                text = { Text("举报") },
-                                onClick = {
-                                    menuExpanded = false
-                                    viewModel.showReport()
-                                }
-                            )
-                            // 发布后需走审核，后端没有 post/edit，本人也只能看不能改，
-                            // 所以右上角菜单不再提供「编辑」
+                    // 举报入口：自己的帖子 / 还没加载出详情的帖子不显示；原因与结果都走后端
+                    if (published && !uiState.isMine && uiState.detail != null) {
+                        Box {
+                            IconButton(
+                                onClick = { moreMenuExpanded = true },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = NavIcons.MoreVert,
+                                    contentDescription = "更多",
+                                    tint = TextSecondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = moreMenuExpanded,
+                                onDismissRequest = { moreMenuExpanded = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("举报") },
+                                    onClick = {
+                                        moreMenuExpanded = false
+                                        reportTarget = ReportTarget.post(
+                                            articleId,
+                                            uiState.detail?.title.orEmpty()
+                                        )
+                                    }
+                                )
+                            }
                         }
                     }
                     }
@@ -279,7 +329,6 @@ fun ArticleDetailScreen(
                 },
                 onToggleLike = if (published) viewModel::toggleLike else ({ toast("文章审核通过后才能点赞") }),
                 onToggleFavorite = if (published) viewModel::toggleFavorite else ({ toast("文章审核通过后才能收藏") }),
-                onShare = viewModel::share,
                 commentEnabled = published
             )
         }
@@ -385,6 +434,12 @@ fun ArticleDetailScreen(
                             onReplyReply = { reply ->
                                 replyToCommentId = reply.commentId
                                 replyToName = reply.userName
+                            },
+                            onReport = {
+                                reportTarget = ReportTarget.comment(comment.commentId, comment.content)
+                            },
+                            onReportReply = { reply ->
+                                reportTarget = ReportTarget.comment(reply.commentId, reply.content)
                             }
                         )
                     }
@@ -460,13 +515,6 @@ fun ArticleDetailScreen(
         }
     }
 
-    if (uiState.showReportDialog) {
-        ReportDialog(
-            onDismiss = viewModel::dismissReport,
-            onSubmit = viewModel::submitReport
-        )
-    }
-
     if (uiState.showNoteDialog) {
         WriteNoteDialog(
             sourceType = Constants.TARGET_ARTICLE,
@@ -477,14 +525,46 @@ fun ArticleDetailScreen(
         )
     }
 
+    // 正文去 HTML + 评论映射只在详情 / 评论变化时做一次，避免滚动重组时反复跑正则
+    val axingPostContext = remember(uiState.detail, uiState.comments) {
+        uiState.detail?.let { buildAxingPostContext(it, uiState.comments) }
+    }
     if (showAskAxing) {
         AxingPostSheet(
             articleTitle = uiState.detail?.title.orEmpty(),
             postId = articleId,
+            postContext = axingPostContext,
             onDismiss = { showAskAxing = false }
         )
     }
+
+    // 举报帖子 / 评论 / 回复共用一个弹窗，具体提交接口由 ReportTarget.type 决定
+    reportTarget?.let { target ->
+        ReportDialog(target = target, onDismiss = { reportTarget = null })
+    }
 }
+
+/**
+ * 把帖子详情和评论整理成阿星可用的上下文。
+ *
+ * 正文去掉 HTML，评论只取最新几条（每条由界面层再截断），图片只记录数量：
+ * 当前文本模型读不了图片内容，如实告诉用户比编造描述可靠。
+ */
+private fun buildAxingPostContext(
+    detail: ArticleDetailDto,
+    comments: List<CommentDto>
+): AxingPostContext = AxingPostContext(
+    title = detail.title,
+    author = detail.authorName,
+    category = detail.categoryName,
+    publishTime = detail.publishTime,
+    likeCount = detail.likeCount,
+    commentCount = detail.commentCount,
+    viewCount = detail.viewCount,
+    content = htmlToPlainText(detail.content),
+    comments = comments.take(8).map { AxingPostComment(it.userName, it.content) },
+    imageCount = Regex("<img\\b", RegexOption.IGNORE_CASE).findAll(detail.content).count()
+)
 
 @Composable
 private fun ArticleHeader(
@@ -799,7 +879,9 @@ private fun CommentItem(
     onDelete: () -> Unit,
     onDeleteReply: (Long) -> Unit,
     onReply: () -> Unit = {},
-    onReplyReply: (HotReplyDto) -> Unit = {}
+    onReplyReply: (HotReplyDto) -> Unit = {},
+    onReport: () -> Unit = {},
+    onReportReply: (HotReplyDto) -> Unit = {}
 ) {
     Column(
         modifier = Modifier
@@ -841,15 +923,13 @@ private fun CommentItem(
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 )
             }
-            if (isMine) {
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "删除",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.clickable(onClick = onDelete)
-                )
-            }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = if (isMine) "删除" else "举报",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (isMine) MaterialTheme.colorScheme.error else TextHint,
+                modifier = Modifier.clickable(onClick = if (isMine) onDelete else onReport)
+            )
         }
 
         if (comment.hotReplies.isNotEmpty()) {
@@ -893,13 +973,20 @@ private fun CommentItem(
                                 )
                             }
                         }
+                        Spacer(Modifier.width(8.dp))
                         if (reply.userId == myUserId) {
-                            Spacer(Modifier.width(8.dp))
                             Text(
                                 text = "删除",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.clickable { onDeleteReply(reply.commentId) }
+                            )
+                        } else {
+                            Text(
+                                text = "举报",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextHint,
+                                modifier = Modifier.clickable { onReportReply(reply) }
                             )
                         }
                     }
@@ -942,7 +1029,6 @@ private fun ArticleBottomBar(
     onSendComment: () -> Unit,
     onToggleLike: () -> Unit,
     onToggleFavorite: () -> Unit,
-    onShare: () -> Unit,
     /** false = 文章还没过审，评论框换成只读提示（后端评论接口只认已发布内容） */
     commentEnabled: Boolean = true
 ) {
@@ -1086,48 +1172,6 @@ private fun BarAction(
             color = tint
         )
     }
-}
-
-@Composable
-private fun ReportDialog(onDismiss: () -> Unit, onSubmit: (String) -> Unit) {
-    // 必须与接口 8.6 的 reason 枚举一致，否则后端校验会拒绝
-    val reasons = listOf("广告骚扰", "色情低俗", "人身攻击", "违法违规", "其他")
-    var selected by remember { mutableStateOf(reasons.first()) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("举报文章") },
-        text = {
-            Column {
-                reasons.forEach { reason ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { selected = reason }
-                            .padding(vertical = 10.dp, horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = reason,
-                            color = if (selected == reason) Primary else TextPrimary,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (selected == reason) {
-                            Icon(NavIcons.Check, contentDescription = null, tint = Primary, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onSubmit(selected) }) { Text("提交") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        }
-    )
 }
 
 /** 本人文章的审核状态条：作者能看到正文，这里说明为什么社区里搜不到 */

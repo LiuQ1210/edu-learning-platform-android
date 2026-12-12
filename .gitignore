@@ -16,6 +16,9 @@ app/build/
 *.apk
 *.aab
 
+# 本地测试报告（个人/阶段性文档，不进仓库）
+用例测试报告*.docx
+
 # 截图、NDK相关
 /captures
 .externalNativeBuild/
@@ -47,3 +50,7 @@ app/build/
 
 # 设计参考图（第三方商城截图，仅本地参考，不入库）
 /docs/reference/
+
+# 测试输出（截图、logcat、导出报告等，仅本地留存）
+/输出/
+/_dsh_tmp/

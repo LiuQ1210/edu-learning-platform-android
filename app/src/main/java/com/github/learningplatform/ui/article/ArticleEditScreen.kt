@@ -50,6 +50,8 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.github.learningplatform.ui.common.BackTopBar
+import com.github.learningplatform.ui.common.ErrorState
+import com.github.learningplatform.ui.common.LoadingState
 import com.github.learningplatform.ui.nav.NavIcons
 import com.github.learningplatform.ui.theme.Primary
 import com.github.learningplatform.ui.theme.surfaceWashBrush
@@ -60,19 +62,23 @@ import com.github.learningplatform.ui.theme.TextPrimary
 import com.github.learningplatform.ui.theme.TextSecondary
 
 /**
- * 文章编辑 / 发布（接口文档 7.3 新建、7.4 编辑）。
+ * 文章编辑 / 发布（接口 7.3 新建、7.4 编辑；后端 `/post/add`、`/post/edit`）。
+ *
+ * [articleId] > 0 时走编辑：先拉 `/post/info` 回填标题、分类、话题与正文，
+ * 保存时调用 `/post/edit`；普通用户保存后服务端会重新置为「待审核」。
  *
  * 不设置封面：列表/详情页的封面由后端下发（列表接口本来就允许空），
- * 发布时不传 coverUrl，交给服务端决定默认表现。
+ * 发布/编辑时不传 coverUrl，交给服务端决定默认表现。
  *
  * 已知限制：content 字段是 HTML。这里用纯文本编辑 + 段落换行转换为 <p>，
  * 满足「能发出文章」的最小闭环；接入富文本编辑器时只需替换 [BodyEditor]。
  */
 @Composable
 fun ArticleEditScreen(
-    articleId: Long,
     onBack: () -> Unit,
-    onPublished: () -> Unit,
+    onSaved: (Long) -> Unit,
+    /** > 0 表示编辑已有文章；不传表示新建 */
+    articleId: Long? = null,
     viewModel: ArticleEditViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -88,15 +94,17 @@ fun ArticleEditScreen(
     }
 
     LaunchedEffect(uiState.finished) {
-        if (uiState.finished) onPublished()
+        if (uiState.finished) {
+            onSaved(uiState.savedArticleId ?: articleId ?: 0L)
+        }
     }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            // 后端只有 POST /post/add（无草稿、无编辑），顶栏不再放存草稿
+            // 新建 / 编辑共用：编辑走 POST /post/edit，保存后重新进入审核
             BackTopBar(
-                title = "发布文章",
+                title = if (uiState.isEditing) "编辑文章" else "发布文章",
                 onBack = onBack
             )
         },
@@ -115,20 +123,45 @@ fun ArticleEditScreen(
                         shape = RoundedCornerShape(50),
                         colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Primary)
                     ) {
-                        Text(if (uiState.submitting) "提交中..." else "发布")
+                        Text(
+                            when {
+                                uiState.submitting && uiState.isEditing -> "保存中..."
+                                uiState.submitting -> "提交中..."
+                                uiState.isEditing -> "保存修改"
+                                else -> "发布"
+                            }
+                        )
                     }
                 }
             }
         }
     ) { padding ->
+        val pageModifier = Modifier
+            .padding(padding)
+            .fillMaxSize()
+            .background(pageGradientBrush(strong = true))
+        if (uiState.isEditing && uiState.loading) {
+            LoadingState(modifier = pageModifier)
+        } else if (uiState.isEditing && uiState.loadError != null) {
+            ErrorState(
+                message = uiState.loadError.orEmpty(),
+                modifier = pageModifier,
+                onRetry = viewModel::retryLoad
+            )
+        } else {
         Column(
-            modifier = Modifier
-                .padding(padding)
-                .fillMaxSize()
-                .background(pageGradientBrush(strong = true))
+            modifier = pageModifier
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp)
         ) {
+            if (uiState.isEditing) {
+                Text(
+                    text = "修改已发布文章后会重新进入审核，审核通过前不会对外公开。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextHint
+                )
+                Spacer(Modifier.height(12.dp))
+            }
             FieldLabel("标题")
             BasicTextField(
                 value = uiState.title,
@@ -264,6 +297,7 @@ fun ArticleEditScreen(
                 style = MaterialTheme.typography.labelSmall,
                 color = TextHint
             )
+        }
         }
     }
 }

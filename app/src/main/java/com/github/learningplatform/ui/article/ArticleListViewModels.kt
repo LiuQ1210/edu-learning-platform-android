@@ -37,9 +37,20 @@ class MyArticlesViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(MyArticlesUiState())
     val uiState: StateFlow<MyArticlesUiState> = _uiState.asStateFlow()
 
+    /** 上一次看到的编辑版本号；从编辑页返回时据此决定是否刷新 */
+    private var seenArticleRevision = ArticleEvents.revision.value
+
     init { load(reset = true) }
 
     fun refresh() = load(reset = true)
+
+    /** 页面回到前台时调用：编辑过文章就重新拉第一页，避免列表还显示旧标题/旧状态 */
+    fun refreshIfEdited() {
+        val revision = ArticleEvents.revision.value
+        if (revision <= seenArticleRevision) return
+        seenArticleRevision = revision
+        refresh()
+    }
 
     fun selectStatus(status: Int?) {
         if (status == _uiState.value.status) return
@@ -89,7 +100,14 @@ class MyArticlesViewModel @Inject constructor(
             try {
                 val page = articleRepository.getMyArticles(nextPage, 20, snapshot.status)
                 if (_uiState.value.isStaleRequest(generation)) return@launch
-                val accumulated = if (reset) page.list else snapshot.articles + page.list
+                // 后端 /post/myList 不支持按状态过滤，这里在客户端做一次筛选，
+                // 保证顶部「已发布/草稿/待审核/已驳回」标签点下去确实生效。
+                val pageRows = if (snapshot.status == null) {
+                    page.list
+                } else {
+                    page.list.filter { it.status == snapshot.status }
+                }
+                val accumulated = if (reset) pageRows else snapshot.articles + pageRows
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
                     isLoadingMore = false,

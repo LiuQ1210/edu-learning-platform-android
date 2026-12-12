@@ -29,13 +29,16 @@ object Routes {
     const val COURSE_DETAIL = "course_detail/{courseId}"
     const val COURSE_CART = "course_cart"
     const val COURSE_CHECKOUT = "course_checkout?courseIds={courseIds}"
-    const val SEARCH = "search?categoryId={categoryId}&keyword={keyword}&type={type}"
-    const val CATEGORY_ALL = "category_all"
+    /** 搜索：按关键词检索；type 由入口决定，页面不展示切换 Tab，也不携带分类 */
+    const val SEARCH = "search?keyword={keyword}&type={type}"
 
     // ---- 社区 ----
     const val ARTICLE_DETAIL = "article_detail/{articleId}"
     const val ARTICLE_PUBLISH = "article_publish"
+    /** 编辑已有文章：后端 POST /post/edit，保存后重新进入审核 */
     const val ARTICLE_EDIT = "article_edit/{articleId}"
+    /** 我的发布：后端 /post/myList 已提供，状态筛选在客户端做 */
+    const val MY_ARTICLES = "my_articles"
     const val TAG_ARTICLES = "tag_articles/{tagId}"
     const val TOPIC_SQUARE = "topic_square"
     const val BLOG_HOME = "blog_home/{userId}"
@@ -85,17 +88,18 @@ object Routes {
     /** 这些页面属于主框架（有底栏，Tab 切换动画共享），其余为全屏页 */
     val mainRoutes: Set<String> = setOf(
         HOME, VIDEO, COMMUNITY, PROFILE,
-        COURSE_DETAIL, COURSE_CART, COURSE_CHECKOUT, SEARCH, CATEGORY_ALL,
-        ARTICLE_DETAIL, ARTICLE_PUBLISH, ARTICLE_EDIT, TAG_ARTICLES, TOPIC_SQUARE, BLOG_HOME,
+        COURSE_DETAIL, COURSE_CART, COURSE_CHECKOUT, SEARCH,
+        ARTICLE_DETAIL, ARTICLE_PUBLISH, ARTICLE_EDIT, TAG_ARTICLES, TOPIC_SQUARE, BLOG_HOME, MY_ARTICLES,
         EDIT_PROFILE, MY_COURSES, MY_FAVORITES, MY_LIKES, WATCH_HISTORY,
         NOTES, NOTE_DETAIL, SETTINGS, CHANGE_PASSWORD, FOLLOWING, FANS, AGREEMENT
     )
 
     /**
-     * @param type 1-文章 2-视频课程。从社区搜索框进来传 1，直接落到「文章」页
+     * @param type 1-文章 2-视频课程。由入口决定：课程首页传 2（默认），社区传 1。
+     * 页面不展示切换 Tab，关键词为空时展示搜索历史与当前域的热门内容。
      */
-    fun search(categoryId: Long? = null, keyword: String? = null, type: Int = 2) =
-        "search?categoryId=${categoryId ?: 0L}&keyword=${keyword.orEmpty()}&type=$type"
+    fun search(keyword: String? = null, type: Int = 2) =
+        "search?keyword=${keyword.orEmpty()}&type=$type"
 
     fun courseDetail(courseId: Long) = "course_detail/$courseId"
 
@@ -104,10 +108,12 @@ object Routes {
         "course_checkout?courseIds=${courseIds.distinct().joinToString(",")}"
     fun articleDetail(articleId: Long) = "article_detail/$articleId"
 
+    /** 编辑文章：从详情页 / 我的发布 / 我的主页进入 */
+    fun articleEdit(articleId: Long) = "article_edit/$articleId"
+
     /** 观看历史：默认落哪个 tab（1 文章 / 2 课程 / 3 视频） */
     fun watchHistory(targetType: Int = 2) = "$WATCH_HISTORY?targetType=$targetType"
     fun video(focusId: Long? = null) = "$VIDEO?focusId=${focusId ?: 0L}"
-    fun articleEdit(articleId: Long) = "article_edit/$articleId"
     fun noteDetail(noteId: Long) = "note_detail/$noteId"
     fun tagArticles(tagId: Long) = "tag_articles/$tagId"
     fun blogHome(userId: Long, self: Boolean = false) = "blog_home/$userId?self=$self"

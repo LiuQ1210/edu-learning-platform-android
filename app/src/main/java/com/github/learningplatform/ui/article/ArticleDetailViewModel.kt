@@ -9,7 +9,6 @@ import com.github.learningplatform.data.remote.dto.CommentDto
 import com.github.learningplatform.data.remote.dto.CreateCommentRequest
 import com.github.learningplatform.data.remote.dto.CreateNoteRequest
 import com.github.learningplatform.data.remote.dto.PostStatus
-import com.github.learningplatform.data.remote.dto.ReportRequest
 import com.github.learningplatform.data.repository.ArticleRepository
 import com.github.learningplatform.data.repository.ContentWatchRepository
 import com.github.learningplatform.data.repository.InteractionRepository
@@ -50,7 +49,6 @@ data class ArticleDetailUiState(
     val commentsLoading: Boolean = false,
     val commentsCursor: String? = null,
     val commentsHasMore: Boolean = false,
-    val showReportDialog: Boolean = false,
     /** 写笔记弹窗是否可见 */
     val showNoteDialog: Boolean = false,
     /** 笔记保存中（禁用按钮防重复提交） */
@@ -80,10 +78,28 @@ class ArticleDetailViewModel @Inject constructor(
 
     private var articleId: Long = 0L
 
+    /** 上一次看到的编辑版本号；回到前台时据此判断是否需要刷新正文 */
+    private var seenArticleRevision = ArticleEvents.revision.value
+
     /** 前台阅读秒数累计；积分是否到账由服务端判定 */
     private val watchAccumulator = WatchAccumulator()
 
-    fun load(id: Long) {
+    /**
+     * 页面首次进入 / 切换到另一篇文章时加载。
+     *
+     * 从编辑页返回时本页可能重新组合，[LaunchedEffect] 会再执行一次；
+     * 已有同一篇的详情就跳过，避免和 [refreshIfEdited] 重复请求、重复上报阅读数。
+     */
+    fun loadIfNeeded(id: Long) {
+        if (articleId == id && _uiState.value.detail != null) return
+        load(id)
+    }
+
+    /**
+     * @param reportView 是否上报一次「阅读」（浏览数 +1）。
+     *        编辑文章后原地刷新详情时传 false，避免自己的编辑动作把阅读数刷高。
+     */
+    fun load(id: Long, reportView: Boolean = true) {
         // 同一 ViewModel 切换到另一篇帖子前，先把上一篇未上报的秒数结算掉
         if (articleId != 0L && articleId != id) flushReading(force = true)
         articleId = id
@@ -91,14 +107,19 @@ class ArticleDetailViewModel @Inject constructor(
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
             try {
                 val detail = articleRepository.getArticleDetail(id)
-                // 是否有「编辑」权限 + 审核状态：都用 7.6 我的发布列表判断
-                // （7.2 未返回作者与当前用户的关系，也没返回 status）
+                // 审核状态用 7.6 我的发布列表判断（详情接口目前不带 status）。
+                // 归属额外用详情里的作者 id 兜底：帖子超过 50 篇时 myList 首页可能不含这篇，
+                // 只靠列表会漏掉「编辑」入口。
+                val myUserId = runCatching {
+                    userPreferences.currentUserId().toLong()
+                }.getOrDefault(0L)
                 val mineArticle = runCatching {
                     articleRepository.getMyArticles(pageNum = 1, pageSize = 50)
                         .list.firstOrNull { it.articleId == id }
                 }.getOrNull()
-                val isMine = mineArticle != null
-                val mineStatus = mineArticle?.status ?: PostStatus.PUBLISHED
+                val isMine = mineArticle != null ||
+                    (myUserId > 0L && detail.authorId == myUserId)
+                val mineStatus = mineArticle?.status ?: detail.status
 
                 // 详情接口可能不返回 isLiked/isFavorited，用 activeIds 兜底查一次
                 val likeIds = runCatching {
@@ -115,10 +136,12 @@ class ArticleDetailViewModel @Inject constructor(
                     mineStatus = mineStatus,
                     isLiked = id in likeIds,
                     isFavorited = id in favIds,
-                    myUserId = runCatching { userPreferences.currentUserId().toLong() }.getOrDefault(0L)
+                    myUserId = myUserId
                 )
-                // 上报观看历史（文章）
-                userRepository.reportView(Constants.TARGET_ARTICLE, id)
+                // 上报观看历史（文章）；编辑后的原地刷新不重复计数
+                if (reportView) {
+                    userRepository.reportView(Constants.TARGET_ARTICLE, id)
+                }
                 // 评论接口的 existsPost 要求 status='0'，待审核/草稿/下架文章一定报错，
                 // 所以本人查非已发布文章时直接不拉评论，避免弹「内容不存在或已被删除」
                 if (mineStatus == PostStatus.PUBLISHED) {
@@ -132,6 +155,20 @@ class ArticleDetailViewModel @Inject constructor(
                 _uiState.value = _uiState.value.copy(isLoading = false, error = e.readableMessage())
             }
         }
+    }
+
+    /**
+     * 回到前台时调用：若期间发生过文章编辑，重新拉一次详情。
+     *
+     * 用 ViewModel 记住版本号而不是 Compose 的 remember —— 从编辑页返回时本页
+     * 会重新组合，remember 会重置成最新版本号，反而检测不到变化。
+     * 刷新不再上报阅读数，避免自己编辑把自己的阅读量刷高。
+     */
+    fun refreshIfEdited() {
+        val revision = ArticleEvents.revision.value
+        if (revision <= seenArticleRevision) return
+        seenArticleRevision = revision
+        if (articleId > 0L) load(articleId, reportView = false)
     }
 
     fun consumeMessage() {
@@ -219,23 +256,6 @@ class ArticleDetailViewModel @Inject constructor(
         }
     }
 
-    fun share() {
-        viewModelScope.launch {
-            try {
-                interactionRepository.recordShare(
-                    Constants.TARGET_ARTICLE,
-                    articleId,
-                    SHARE_PLATFORM_COPY_LINK
-                )
-                _uiState.value = _uiState.value.copy(message = "链接已复制")
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                _uiState.value = _uiState.value.copy(message = e.readableMessage())
-            }
-        }
-    }
-
     /**
      * 发评论 / 回复。
      *
@@ -305,24 +325,6 @@ class ArticleDetailViewModel @Inject constructor(
         }
     }
 
-    fun toggleCommentLike(commentId: Long) {
-        val cur = _uiState.value
-        _uiState.value = cur.copy(
-            comments = cur.comments.map {
-                if (it.commentId == commentId) {
-                    val nowLiked = !it.isLiked
-                    it.copy(
-                        isLiked = nowLiked,
-                        likeCount = if (nowLiked) it.likeCount + 1 else (it.likeCount - 1).coerceAtLeast(0)
-                    )
-                } else it
-            }
-        )
-        viewModelScope.launch {
-            try { interactionRepository.toggleCommentLike(commentId) } catch (_: Throwable) {}
-        }
-    }
-
     fun loadMoreComments() {
         if (!_uiState.value.commentsHasMore || _uiState.value.commentsLoading) return
         loadComments(reset = false)
@@ -350,28 +352,6 @@ class ArticleDetailViewModel @Inject constructor(
                     commentsLoading = false,
                     message = e.readableMessage()
                 )
-            }
-        }
-    }
-
-    fun showReport() {
-        _uiState.value = _uiState.value.copy(showReportDialog = true)
-    }
-
-    fun dismissReport() {
-        _uiState.value = _uiState.value.copy(showReportDialog = false)
-    }
-
-    fun submitReport(reason: String) {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(showReportDialog = false)
-            try {
-                articleRepository.reportArticle(articleId, ReportRequest(reason))
-                _uiState.value = _uiState.value.copy(message = "举报已提交，感谢反馈")
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                _uiState.value = _uiState.value.copy(message = e.readableMessage())
             }
         }
     }

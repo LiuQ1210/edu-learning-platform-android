@@ -17,6 +17,7 @@ import com.github.learningplatform.data.remote.NoteApi
 import com.github.learningplatform.data.remote.NotificationApi
 import com.github.learningplatform.data.remote.PointsApi
 import com.github.learningplatform.data.remote.RatingApi
+import com.github.learningplatform.data.remote.ReportApi
 import com.github.learningplatform.data.remote.SearchApi
 import com.github.learningplatform.data.remote.ShopApi
 import com.github.learningplatform.data.remote.StudyApi
@@ -76,6 +77,10 @@ object NetworkModule {
     /** 通用评论 */
     @Provides @Singleton
     fun provideCommentApi(client: RetrofitClient): com.github.learningplatform.data.remote.CommentApi = client.create()
+
+    /** 举报：原因字典 + 帖子/评论举报 */
+    @Provides @Singleton
+    fun provideReportApi(client: RetrofitClient): ReportApi = client.create()
 
     /** 关注 */
     @Provides @Singleton

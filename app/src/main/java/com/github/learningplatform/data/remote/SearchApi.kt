@@ -8,7 +8,7 @@ import retrofit2.Response
 import retrofit2.http.GET
 import retrofit2.http.Query
 
-/** 搜索模块 ApiV1 接口（热词接口已对接，后端无数据时返回空列表，由搜索页展示空态） */
+/** 搜索模块 ApiV1 接口（搜索页热门区已改为课程点赞榜，热词接口保留备用） */
 interface SearchApi {
 
     /** 课程搜索 */
@@ -36,10 +36,10 @@ interface SearchApi {
     ): Response<RawTableData>
 
     /**
-     * 搜索热词。
+     * 搜索热词（保留备用，搜索页当前展示课程点赞榜）。
      *
      * 后端目前没有搜索日志采集表，`hotWordList` 会返回空数组；
-     * 客户端如实返回空列表，搜索页展示「暂无热门搜索」，不再回退本地样例。
+     * 客户端如实返回空列表，不回退本地样例。
      *
      * @param size 返回条数，默认 10，后端限制 1~50
      */

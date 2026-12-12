@@ -27,9 +27,6 @@ enum class AxingCapability(
     VIDEO("视频总结", needsCourse = true, needsVideo = true),
     PPT("生成 PPT", needsCourse = true),
     STUDY("学习数据"),
-    ACT("执行任务"),
-    DATA("数据查询"),
-    SUBTITLE("视频字幕"),
 
     /**
      * 社区问答：只从帖子详情进入，只能围绕当前帖子提问。
@@ -97,10 +94,8 @@ data class AxingHistoryItem(
 fun sceneLabel(scene: String): String = when (scene) {
     "course" -> "课程问答"
     "community" -> "社区问答"
-    "sql" -> "数据查询"
     "ppt" -> "PPT 生成"
     "video" -> "视频总结"
-    "act" -> "执行任务"
     else -> "自由对话"
 }
 
@@ -108,10 +103,8 @@ fun sceneLabel(scene: String): String = when (scene) {
 fun sceneIcon(scene: String): ImageVector = when (scene) {
     "course" -> AxingIcons.Summarize
     "community" -> AxingIcons.PostAsk
-    "sql" -> AxingIcons.Table
     "ppt" -> AxingIcons.Slideshow
     "video" -> AxingIcons.VideoSummary
-    "act" -> AxingIcons.Act
     else -> AxingIcons.PostAsk
 }
 
@@ -119,10 +112,8 @@ fun sceneIcon(scene: String): ImageVector = when (scene) {
 fun sceneTint(scene: String): Color = when (scene) {
     "course", "chat" -> Primary
     "community" -> Primary
-    "sql" -> Color(0xFF1D9B8F)
     "ppt" -> Color(0xFF2E9FD4)
     "video" -> Color(0xFF2AA7B8)
-    "act" -> Color(0xFF7A5AF8)
     else -> Primary
 }
 
@@ -152,27 +143,6 @@ data class AxingDeck(
     /** 后端生成的 pptx 下载地址；为空时导出退化为文本分享 */
     val fileUrl: String = "",
     val fileName: String = ""
-)
-
-/** 执行型智能体的一步：thought / tool / observation */
-data class AxingStepUi(
-    val seq: Int,
-    val kind: String,
-    val title: String,
-    val detail: String,
-    val status: String = "",
-    val elapsedText: String = ""
-) {
-    val isError: Boolean get() = status == "error"
-}
-
-/** SQL 结果表：headers + rows，最多 20 行（后端快照口径） */
-data class AxingTable(
-    val headers: List<String>,
-    val rows: List<List<String>>,
-    val rowCount: Int,
-    val sql: String = "",
-    val error: Boolean = false
 )
 
 /** 视频字幕卡：SRT 直链 + 可挂 `<track>` 的 VTT */
@@ -211,9 +181,6 @@ sealed interface AxingBlock {
     data class Quotes(val items: List<AxingQuote>) : AxingBlock
     data class Deck(val deck: AxingDeck) : AxingBlock
 
-    /** 执行步骤时间线；note 是降级/截断说明 */
-    data class Steps(val items: List<AxingStepUi>, val note: String? = null) : AxingBlock
-    data class Table(val table: AxingTable) : AxingBlock
     data class SubtitleCard(val subtitle: AxingSubtitle) : AxingBlock
     data class TaskCard(val info: AxingTaskInfo) : AxingBlock
     data class MemoryOptions(val items: List<AxingMemoryOption>) : AxingBlock
@@ -242,11 +209,56 @@ data class AxingPostAnswer(
     val quotes: List<AxingQuote>
 )
 
+/**
+ * 帖子内问阿星的帖子上下文。
+ *
+ * 后端 `/agent/community/ask` 目前只按问题检索整个社区索引，`postId` 尚未参与过滤；
+ * 客户端把帖子元信息、正文、评论摘录随问题一起带给模型，保证每次追问都能围绕
+ * 当前帖子回答，不会因为检索漂移而丢失正文或引到别的帖子。
+ */
+data class AxingPostContext(
+    val title: String = "",
+    val author: String = "",
+    val category: String = "",
+    val publishTime: String = "",
+    val likeCount: Int = 0,
+    val commentCount: Int = 0,
+    val viewCount: Int = 0,
+    /** 已去 HTML 的正文纯文本 */
+    val content: String = "",
+    val comments: List<AxingPostComment> = emptyList(),
+    val imageCount: Int = 0
+)
+
+/** 评论摘录：只带作者和正文，控制随问题发送的长度 */
+data class AxingPostComment(
+    val author: String,
+    val content: String
+)
+
 sealed interface AxingPostMessage {
     data class User(val text: String) : AxingPostMessage
     data class Answer(val content: AxingPostAnswer) : AxingPostMessage
     data class Error(val text: String) : AxingPostMessage
 }
+
+/**
+ * 富文本正文转纯文本。
+ *
+ * 与后端 `community_rag._clean` 口径一致：块级标签转换行、去掉其余标签、还原常用实体。
+ * 保留换行是为了让帖子里的分段 / 列表在发给模型时仍然可读。
+ */
+internal fun htmlToPlainText(html: String): String =
+    html.replace(Regex("</p>|</div>|<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
+        .replace(Regex("<[^>]+>"), "")
+        .replace("&nbsp;", " ")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace(Regex("\\n{3,}"), "\n\n")
+        .trim()
 
 /** 没选能力时按关键词猜一个，猜不到就走课程问答。执行任务 / 数据查询 / 视频字幕已下线，不再推断。 */
 fun inferCapability(text: String): AxingCapability = when {
@@ -255,6 +267,32 @@ fun inferCapability(text: String): AxingCapability = when {
     text.contains("多久") || text.contains("7 天") || text.contains("学了") -> AxingCapability.STUDY
     text.contains("总结") || text.contains("重点") -> AxingCapability.SUMMARY
     else -> AxingCapability.QA
+}
+
+/**
+ * 课程类胶囊的默认课程：课程列表里第一门可提问的课。
+ *
+ * 后端课程列表会把付费未购课一起返回，直接取第一条可能正好是锁定课；
+ * 这里跳过锁定课，保证「选中胶囊后默认课程可以直接提问」。
+ * 全部课程都未购买时返回 null，交给发送前的选课提示兜底。
+ */
+internal fun defaultSelectableCourse(courses: List<AxingCourse>): AxingCourse? =
+    courses.firstOrNull { !it.locked }
+
+/**
+ * 从用户输入里找出被提到的「付费且未购买」课程。
+ *
+ * 选课弹层已经拦住了显式选择锁定课；这里再兜一层：如果当前选的是已购课程，
+ * 但输入内容里出现了另一门未购课程的名称，也提示先购买，避免用户以为
+ * 换个问法就能问到未购买课程的内容。只做课程名匹配，忽略空格与大小写。
+ */
+internal fun mentionedLockedCourse(text: String, courses: List<AxingCourse>): AxingCourse? {
+    val haystack = text.replace(" ", "").lowercase()
+    if (haystack.isEmpty()) return null
+    return courses.firstOrNull { course ->
+        course.locked && course.title.length >= 2 &&
+            haystack.contains(course.title.replace(" ", "").lowercase())
+    }
 }
 
 /** 头像资源：素材目录里的阿星立绘，已压缩到 512px */
@@ -268,8 +306,5 @@ fun capabilityIcon(capability: AxingCapability): Pair<ImageVector, Color> = when
     AxingCapability.VIDEO -> AxingIcons.VideoSummary to Color(0xFF2AA7B8)
     AxingCapability.PPT -> AxingIcons.Slideshow to Color(0xFF2E9FD4)
     AxingCapability.STUDY -> AxingIcons.DataStack to Color(0xFF22A9B8)
-    AxingCapability.ACT -> AxingIcons.Act to Color(0xFF7A5AF8)
-    AxingCapability.DATA -> AxingIcons.Table to Color(0xFF1D9B8F)
-    AxingCapability.SUBTITLE -> AxingIcons.Subtitle to Color(0xFFB4671F)
     AxingCapability.COMMUNITY -> AxingIcons.PostAsk to Primary
 }

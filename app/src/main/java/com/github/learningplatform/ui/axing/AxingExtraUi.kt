@@ -1,4 +1,4 @@
-package com.github.learningplatform.ui.axing
+﻿package com.github.learningplatform.ui.axing
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -6,23 +6,23 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -59,181 +59,6 @@ import com.github.learningplatform.ui.theme.PrimaryContainer
 import com.github.learningplatform.ui.theme.TextHint
 import com.github.learningplatform.ui.theme.TextPrimary
 import com.github.learningplatform.ui.theme.TextSecondary
-
-// ---------------------------------------------------------------------------
-// 执行型智能体：步骤时间线
-// ---------------------------------------------------------------------------
-
-/** 步骤时间线；[compact] 用于「思考中」气泡里的实时过程 */
-@Composable
-fun AxingStepsCard(
-    steps: List<AxingStepUi>,
-    note: String? = null,
-    modifier: Modifier = Modifier,
-    compact: Boolean = false
-) {
-    Column(modifier = modifier.fillMaxWidth()) {
-        if (!compact) {
-            Text(text = "执行过程", fontSize = 12.sp, color = TextHint)
-            Spacer(Modifier.height(8.dp))
-        }
-        steps.forEachIndexed { index, step ->
-            val isLast = index == steps.lastIndex
-            Row(modifier = Modifier.fillMaxWidth()) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    val icon = when {
-                        step.isError -> AxingIcons.StepError
-                        step.kind == "observation" || step.status == "ok" -> AxingIcons.StepDone
-                        else -> AxingIcons.StepPending
-                    }
-                    val tint = when {
-                        step.isError -> MaterialTheme.colorScheme.error
-                        step.kind == "observation" || step.status == "ok" -> Primary
-                        else -> TextHint
-                    }
-                    Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
-                    if (!isLast) {
-                        Box(
-                            modifier = Modifier
-                                .padding(top = 2.dp)
-                                .width(1.dp)
-                                .height(if (compact) 18.dp else 26.dp)
-                                .background(Divider)
-                        )
-                    }
-                }
-                Spacer(Modifier.width(10.dp))
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(bottom = if (isLast) 0.dp else 6.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = step.title,
-                            fontSize = if (compact) 12.sp else 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (step.isError) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                TextPrimary
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (step.elapsedText.isNotBlank()) {
-                            Spacer(Modifier.width(6.dp))
-                            Text(text = step.elapsedText, fontSize = 11.sp, color = TextHint)
-                        }
-                    }
-                    if (step.detail.isNotBlank()) {
-                        Text(
-                            text = step.detail,
-                            fontSize = if (compact) 11.sp else 12.sp,
-                            color = TextSecondary,
-                            maxLines = if (compact) 1 else 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 1.dp)
-                        )
-                    }
-                }
-            }
-        }
-        note?.takeIf { it.isNotBlank() }?.let { text ->
-            Spacer(Modifier.height(8.dp))
-            Text(text = text, fontSize = 12.sp, color = TextHint)
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// SQL 结果表
-// ---------------------------------------------------------------------------
-
-@Composable
-fun AxingTableCard(table: AxingTable, modifier: Modifier = Modifier) {
-    var showSql by remember(table.sql) { mutableStateOf(false) }
-    Column(modifier = modifier.fillMaxWidth()) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .border(1.dp, Divider, RoundedCornerShape(10.dp))
-                .horizontalScroll(rememberScrollState())
-        ) {
-            Column {
-                Row(modifier = Modifier.background(PrimaryContainer)) {
-                    table.headers.forEach { header ->
-                        Text(
-                            text = header,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .width(118.dp)
-                                .padding(horizontal = 8.dp, vertical = 8.dp)
-                        )
-                    }
-                }
-                table.rows.forEachIndexed { rowIndex, row ->
-                    Row(
-                        modifier = Modifier.background(
-                            if (rowIndex % 2 == 0) Color.Transparent
-                            else MaterialTheme.colorScheme.surfaceVariant
-                        )
-                    ) {
-                        row.forEach { cell ->
-                            Text(
-                                text = cell,
-                                fontSize = 12.sp,
-                                color = TextPrimary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .width(118.dp)
-                                    .padding(horizontal = 8.dp, vertical = 7.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "共 ${table.rowCount} 行" +
-                    if (table.rows.size < table.rowCount) " · 展示前 ${table.rows.size} 行" else "",
-                fontSize = 12.sp,
-                color = TextHint,
-                modifier = Modifier.weight(1f)
-            )
-            if (table.sql.isNotBlank()) {
-                TextButton(onClick = { showSql = !showSql }) {
-                    Text(if (showSql) "收起 SQL" else "查看 SQL", fontSize = 12.sp)
-                }
-            }
-        }
-        if (showSql && table.sql.isNotBlank()) {
-            Text(
-                text = table.sql,
-                fontSize = 11.sp,
-                color = TextSecondary,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .padding(10.dp)
-            )
-        }
-        if (table.error) {
-            Spacer(Modifier.height(6.dp))
-            Text(text = "查询没有通过只读视图校验", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
-        }
-    }
-}
 
 // ---------------------------------------------------------------------------
 // 视频字幕
@@ -454,118 +279,161 @@ fun AxingMemorySheet(
     onDelete: (Long) -> Unit
 ) {
     if (!state.visible) return
+    // 待删除的记忆：先弹确认，再真正发起删除
+    var pendingDelete by remember { mutableStateOf<AgentMemoryDto?>(null) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(0.9f)
-                .padding(horizontal = 18.dp)
+                .imePadding()
+                .navigationBarsPadding(),
+            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 0.dp, bottom = 20.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "长期记忆",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextPrimary,
-                    modifier = Modifier.weight(1f)
-                )
-                IconButton(onClick = onDismiss) {
-                    Icon(NavIcons.Close, contentDescription = "关闭", tint = TextHint)
-                }
-            }
-            Text(
-                text = "记忆是用户级的，跨会话生效。单条最多 500 字、最多 50 条；" +
-                    "请不要保存密码、身份证号等敏感信息。",
-                fontSize = 12.sp,
-                color = TextHint
-            )
-            Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
-                value = state.draft,
-                onValueChange = onDraftChange,
-                label = { Text(if (state.editingId > 0) "编辑记忆" else "新增记忆") },
-                placeholder = { Text("例如：我在学 Java，希望多举代码示例") },
-                minLines = 2,
-                maxLines = 4,
-                enabled = !state.busy,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "${state.draft.length}/500",
-                    fontSize = 11.sp,
-                    color = TextHint,
-                    modifier = Modifier.weight(1f)
-                )
-                if (state.editingId > 0) {
-                    TextButton(onClick = onCancelEdit, enabled = !state.busy) {
-                        Text("取消编辑", fontSize = 13.sp)
-                    }
-                }
-                Button(
-                    onClick = onSave,
-                    enabled = !state.busy && state.draft.isNotBlank()
-                ) {
-                    Text(if (state.busy) "保存中…" else if (state.editingId > 0) "更新" else "保存")
-                }
-            }
-            state.error?.let { error ->
-                Spacer(Modifier.height(6.dp))
+            item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = error,
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.error,
+                        text = "长期记忆",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
                         modifier = Modifier.weight(1f)
                     )
-                    TextButton(onClick = onRetry) { Text("重试") }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            HorizontalDivider(color = Divider)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "已保存 ${state.items.size}/50",
-                    fontSize = 12.sp,
-                    color = TextHint,
-                    modifier = Modifier.weight(1f)
-                )
-                if (state.loading) {
-                    Text(text = "加载中…", fontSize = 12.sp, color = TextHint)
-                }
-            }
-            when {
-                state.items.isEmpty() && !state.loading -> Text(
-                    text = "还没有长期记忆。聊天时阿星提议的信息，或在这里手动添加，都会跨会话生效。",
-                    fontSize = 13.sp,
-                    color = TextHint,
-                    modifier = Modifier.padding(vertical = 16.dp)
-                )
-                else -> LazyColumn(modifier = Modifier.weight(1f)) {
-                    items(state.items, key = { it.memoryId }) { memory ->
-                        MemoryRow(
-                            memory = memory,
-                            onEdit = { onEdit(memory) },
-                            onDelete = { onDelete(memory.memoryId) }
-                        )
+                    IconButton(onClick = onDismiss) {
+                        Icon(NavIcons.Close, contentDescription = "关闭", tint = TextHint)
                     }
                 }
             }
-            Spacer(Modifier.height(16.dp))
+            item {
+                Text(
+                    text = "记忆是用户级的，跨会话生效。单条最多 500 字、最多 50 条；" +
+                        "请不要保存密码、身份证号等敏感信息。",
+                    fontSize = 12.sp,
+                    color = TextHint
+                )
+                Spacer(Modifier.height(10.dp))
+            }
+            item {
+                OutlinedTextField(
+                    value = state.draft,
+                    onValueChange = onDraftChange,
+                    label = { Text(if (state.editingId > 0) "编辑记忆" else "新增记忆") },
+                    placeholder = { Text("例如：我在学 Java，希望多举代码示例") },
+                    minLines = 2,
+                    maxLines = 4,
+                    enabled = !state.busy,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${state.draft.length}/500",
+                        fontSize = 11.sp,
+                        color = TextHint,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (state.editingId > 0) {
+                        TextButton(onClick = onCancelEdit, enabled = !state.busy) {
+                            Text("取消编辑", fontSize = 13.sp)
+                        }
+                    }
+                    Button(
+                        onClick = onSave,
+                        enabled = !state.busy && state.draft.isNotBlank()
+                    ) {
+                        Text(if (state.busy) "保存中…" else if (state.editingId > 0) "更新" else "保存")
+                    }
+                }
+            }
+            state.error?.takeIf { it.isNotBlank() }?.let { error ->
+                item {
+                    Spacer(Modifier.height(6.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = error,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = onRetry) { Text("重试") }
+                    }
+                }
+            }
+            item {
+                Spacer(Modifier.height(8.dp))
+                HorizontalDivider(color = Divider)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "已保存 ${state.items.size}/50",
+                        fontSize = 12.sp,
+                        color = TextHint,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (state.loading) {
+                        Text(text = "加载中…", fontSize = 12.sp, color = TextHint)
+                    }
+                }
+            }
+            if (state.items.isEmpty() && !state.loading) {
+                item {
+                    Text(
+                        text = "还没有长期记忆。聊天时阿星提议的信息，或在这里手动添加，都会跨会话生效。",
+                        fontSize = 13.sp,
+                        color = TextHint,
+                        modifier = Modifier.padding(vertical = 16.dp)
+                    )
+                }
+            } else {
+                items(state.items, key = { it.memoryId }) { memory ->
+                    MemoryRow(
+                        memory = memory,
+                        onEdit = { onEdit(memory) },
+                        onDelete = { pendingDelete = memory }
+                    )
+                }
+            }
         }
+    }
+    pendingDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("删除记忆", fontSize = 16.sp) },
+            text = {
+                Text(
+                    text = "「${target.content.take(30)}${if (target.content.length > 30) "…" else ""}」" +
+                        "将被删除，删除后不可恢复。",
+                    fontSize = 14.sp,
+                    color = TextPrimary
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDelete = null
+                        onDelete(target.memoryId)
+                    }
+                ) {
+                    Text("删除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) { Text("取消") }
+            }
+        )
     }
 }
 
@@ -618,6 +486,28 @@ private fun MemoryRow(
 // ---------------------------------------------------------------------------
 // 历史会话操作
 // ---------------------------------------------------------------------------
+
+/** 付费未购课程的选择 / 提问提示：课程不可作为阿星上下文 */
+@Composable
+fun AxingLockedCourseDialog(
+    course: AxingCourse,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("课程还未购买", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+        text = {
+            Text(
+                text = "《${course.title}》是付费课程，购买或加入后才能向阿星提问。",
+                fontSize = 14.sp,
+                color = TextSecondary
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("知道了") }
+        }
+    )
+}
 
 @Composable
 fun AxingSessionMenuDialog(

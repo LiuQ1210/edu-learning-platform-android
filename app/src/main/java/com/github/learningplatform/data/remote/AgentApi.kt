@@ -1,4 +1,4 @@
-package com.github.learningplatform.data.remote
+﻿package com.github.learningplatform.data.remote
 
 import kotlinx.serialization.json.JsonObject
 import okhttp3.MultipartBody
@@ -28,31 +28,15 @@ interface AgentApi {
     @POST("api/v1/agent/chat")
     suspend fun chat(@Body body: JsonObject): Response<JsonObject>
 
-    /** 课程问答（纯代理、不落库） */
-    @POST("api/v1/agent/chat/ask")
-    suspend fun chatAsk(@Body body: JsonObject): Response<JsonObject>
-
-    /** 课程问答流式：立即返回 `{requestId, sessionId}`，内容走 WebSocket */
-    @POST("api/v1/agent/chat/stream")
-    suspend fun chatStream(@Body body: JsonObject): Response<JsonObject>
-
     /** 社区问答（引用帖子）：`{sessionId?, question}` */
     @POST("api/v1/agent/community/ask")
     suspend fun communityAsk(@Body body: JsonObject): Response<JsonObject>
-
-    /** 自然语言转 SQL：`{question, sessionId?}` */
-    @POST("api/v1/agent/sql/ask")
-    suspend fun sqlAsk(@Body body: JsonObject): Response<JsonObject>
 
     // ------------------------------------------------------------ 异步任务
 
     /** 视频总结（异步）：`{videoId, sessionId?}` → `{taskId, status, sessionId, messageId}` */
     @POST("api/v1/agent/video/summary")
     suspend fun videoSummary(@Body body: JsonObject): Response<JsonObject>
-
-    /** 视频字幕（异步）：`{videoId, sessionId?, force?}` → 同上 */
-    @POST("api/v1/agent/video/subtitle")
-    suspend fun videoSubtitle(@Body body: JsonObject): Response<JsonObject>
 
     /** PPT 生成（异步）：`{topic, content?, pages?, videoId?, sessionId?}` → 同上 */
     @POST("api/v1/agent/ppt/generate")
@@ -62,23 +46,9 @@ interface AgentApi {
     @GET("api/v1/agent/tasks/{taskId}")
     suspend fun task(@Path("taskId") taskId: Long): Response<JsonObject>
 
-    /** 任务执行步骤：`{taskId, status, progress, currentStep, steps}` */
-    @GET("api/v1/agent/tasks/{taskId}/steps")
-    suspend fun taskSteps(@Path("taskId") taskId: Long): Response<JsonObject>
-
     /** 取消任务（长任务「停止」按钮）：`{taskId, status, canceled}` */
     @POST("api/v1/agent/tasks/{taskId}/cancel")
     suspend fun cancelTask(@Path("taskId") taskId: Long): Response<JsonObject>
-
-    // ------------------------------------------------------------ 执行型智能体
-
-    /** 提交执行目标：`{goal, sessionId?, maxSteps?, idempotencyKey?}` → `{taskId, status, sessionId, idempotent}` */
-    @POST("api/v1/agent/act")
-    suspend fun act(@Body body: JsonObject): Response<JsonObject>
-
-    /** 执行详情（含步骤、currentStep、answer、refs） */
-    @GET("api/v1/agent/act/{taskId}")
-    suspend fun actDetail(@Path("taskId") taskId: Long): Response<JsonObject>
 
     // ------------------------------------------------------------ 会话
 

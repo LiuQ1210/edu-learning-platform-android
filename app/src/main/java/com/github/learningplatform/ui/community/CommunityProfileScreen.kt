@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -61,6 +62,10 @@ fun CommunityProfileScreen(
     onOpenCourse: (Long) -> Unit,
     isSelf: Boolean = false,
     onEdit: (() -> Unit)? = null,
+    /** 自己的主页可进入「我的发布」（后端 /post/myList 已提供，含草稿/待审核/已驳回） */
+    onOpenMyArticles: (() -> Unit)? = null,
+    /** 自己的文章可直接编辑（后端 POST /post/edit） */
+    onEditArticle: ((Long) -> Unit)? = null,
     viewModel: CommunityProfileViewModel = hiltViewModel()
 ) {
     val profileState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -139,8 +144,16 @@ fun CommunityProfileScreen(
                                 color = TextSecondary
                             )
                         }
-                        // 右上角按钮：自己显示编辑，别人显示关注/取消关注
+                        // 右上角按钮：自己显示「我的发布 / 编辑」，别人显示关注/取消关注
                         if (self && onEdit != null) {
+                            if (onOpenMyArticles != null) {
+                                TextButton(
+                                    onClick = onOpenMyArticles,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text("我的发布", color = TextSecondary, fontSize = 12.sp)
+                                }
+                            }
                             OutlinedButton(
                                 onClick = onEdit,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
@@ -254,17 +267,30 @@ fun CommunityProfileScreen(
                             Text(meta, fontSize = 12.sp, color = TextSecondary)
                         }
                         if (self) {
-                            // 后端只有 add / list / myList / info / remove，没有 post/edit，
-                            // 所以这里只留「删除」，编辑入口不假装可用
-                            Text(
-                                text = "删除",
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.error,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable { pendingDeleteId = article.articleId }
-                                    .padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
+                            // 编辑走 POST /post/edit；保存后重新进入审核。
+                            // 本页在 ON_RESUME 时会重新拉数据，返回即刷新。
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                if (onEditArticle != null) {
+                                    Text(
+                                        text = "编辑",
+                                        fontSize = 13.sp,
+                                        color = Primary,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .clickable { onEditArticle(article.articleId) }
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "删除",
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable { pendingDeleteId = article.articleId }
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
                         }
                     }
                 }

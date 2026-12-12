@@ -342,30 +342,13 @@ class VideoViewModel @Inject constructor(
     }
 
     /**
-     * 分享（接口 8.11 platform=4 复制链接）。
+     * 分享：复制链接由 UI 层的系统剪贴板完成。
      *
-     * 复制动作在 UI 层用系统剪贴板完成；这里只负责上报转发行为，
-     * 并给出提示文案。没有这一步，分享按钮点了没有任何反馈。
+     * 后端未提供转发记录接口（/shares），因此这里只做本地提示，
+     * 不再伪造「分享数 +1」这种前端自己加的数字。
      */
     fun share(course: CourseDto) {
-        viewModelScope.launch {
-            try {
-                interactionRepository.recordShare(
-                    Constants.TARGET_SHORT_VIDEO,
-                    course.courseId,
-                    SHARE_PLATFORM_COPY_LINK
-                )
-                val curShare = _uiState.value.shareDelta.getOrDefault(course.courseId, 0)
-                _uiState.value = _uiState.value.copy(
-                    message = "链接已复制，快去分享吧",
-                    shareDelta = _uiState.value.shareDelta + (course.courseId to curShare + 1)
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                _uiState.value = _uiState.value.copy(message = e.readableMessage())
-            }
-        }
+        _uiState.value = _uiState.value.copy(message = "链接已复制，快去分享吧")
     }
 
     fun consumeMessage() {

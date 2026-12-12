@@ -49,6 +49,11 @@ data class ArticleDetailDto(
     val articleId: Long,
     val title: String = "",
     val summary: String = "",
+    /**
+     * 文章状态，取值见 [PostStatus]。
+     * 当前后端 `/post/info` 会返回 status（字符串），作者看自己的非公开文章时靠它判断。
+     */
+    val status: Int = PostStatus.PUBLISHED,
     /** 富文本 HTML */
     val content: String = "",
     val coverUrl: String = "",
@@ -58,6 +63,11 @@ data class ArticleDetailDto(
     val categoryId: Long = 0,
     val categoryName: String = "",
     val tags: List<ArticleTagDto> = emptyList(),
+    /**
+     * 帖子挂的话题（后端详情字段 `topics:[{topicId,topicName,...}]`）。
+     * 编辑回填时用它恢复已选话题；发布页的「标签」选择器实际也是话题。
+     */
+    val topics: List<ArticleTagDto> = emptyList(),
     val viewCount: Int = 0,
     val likeCount: Int = 0,
     val commentCount: Int = 0,
@@ -118,21 +128,27 @@ data class PublishArticleRequest(
     val topicIds: String? = null
 )
 
-/** 7.4 编辑文章 */
+/**
+ * 7.4 编辑文章（后端 `POST /api/v1/post/edit`，JSON）。
+ *
+ * 字段名与发布接口保持一致，额外带 `postId`。作者 / 状态 / 计数仍由服务端赋值；
+ * 普通用户提交后服务端会把状态重新置为「待审核」，所以这里没有 status / publish。
+ */
 @Serializable
 data class UpdateArticleRequest(
-    val title: String? = null,
-    val summary: String? = null,
-    val content: String? = null,
-    val coverUrl: String? = null,
-    val categoryId: Long? = null,
-    val tagIds: List<Long>? = null,
-    val publish: Int? = null
+    val postId: Long,
+    /** 后端字段名是 postTitle */
+    val postTitle: String,
+    /** 后端用 Convert.toLong 解析，传字符串可避免类型不匹配 */
+    val categoryId: String,
+    /** 正文（后端按 Markdown/HTML 原样存，长度上限 65535） */
+    val content: String,
+    /**
+     * 话题ID，逗号分隔（可选，最多 5 个）。
+     * 传空串表示清空话题；传 null 表示本次不动话题关联。
+     */
+    val topicIds: String? = null
 )
 
-/** 8.12 举报（文章 / 评论共用） */
-@Serializable
-data class ReportRequest(
-    val reason: String,
-    val description: String? = null
-)
+// 8.12 举报：当前后端实际接口是 /api/v1/report/post、/api/v1/report/comment，
+// 请求体与原因字典见 ReportDtos.kt（旧设计稿的 reason/description 字段已不再使用）。

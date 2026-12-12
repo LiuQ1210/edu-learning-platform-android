@@ -79,6 +79,7 @@ private val PostSuggestions = listOf(
 fun AxingPostSheet(
     articleTitle: String,
     postId: Long = 0,
+    postContext: AxingPostContext? = null,
     onDismiss: () -> Unit,
     viewModel: AxingPostViewModel = hiltViewModel()
 ) {
@@ -87,7 +88,10 @@ fun AxingPostSheet(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
 
-    fun ask(text: String) = viewModel.ask(postId, articleTitle, text)
+    fun ask(text: String) = viewModel.ask(postId, articleTitle, postContext, text)
+
+    // 详情和评论是异步加载的：上下文变化后同步给 ViewModel，发送时用最新数据
+    LaunchedEffect(postContext) { viewModel.updateContext(postContext) }
 
     LaunchedEffect(state.messages.size, state.thinking) {
         val last = state.messages.size + if (state.thinking) 1 else 0 - 1
@@ -292,15 +296,8 @@ private fun PostAnswerCard(content: AxingPostAnswer) {
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            content.paragraphs.forEachIndexed { index, paragraph ->
-                if (index > 0) Spacer(Modifier.height(14.dp))
-                Text(
-                    text = paragraph,
-                    fontSize = 15.sp,
-                    lineHeight = 25.sp,
-                    color = TextPrimary
-                )
-            }
+            // 后端回答会带 `**粗体**`、`- 列表`、`1. 编号`，社区弹层与助手主页共用同一套渲染
+            AxingMarkdownText(text = content.paragraphs.joinToString("\n\n"))
             if (content.quotes.isNotEmpty()) {
                 Spacer(Modifier.height(14.dp))
                 Text(text = "引用帖子", fontSize = 12.sp, color = TextHint)

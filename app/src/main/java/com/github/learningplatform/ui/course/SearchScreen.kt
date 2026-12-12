@@ -1,10 +1,13 @@
 package com.github.learningplatform.ui.course
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,8 +20,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -27,8 +30,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,7 +42,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -70,18 +70,19 @@ import com.github.learningplatform.ui.theme.TextSecondary
 /**
  * 搜索页（接口文档 5.1 / 5.2）。
  *
- * 支持两种内容：type=1 文章、type=2 视频课程；
+ * 页面不再提供「文章 / 视频课程」Tab，但搜索域仍由入口决定：
+ *  - 课程首页进入：只搜课程视频
+ *  - 社区进入：只搜文章帖子
  * 结果项用 ContentItemDto（4.1 分类内容项与 5.1 搜索结果共用同一结构）。
- * 关键词为空时展示热词榜，点热词直接发起搜索。
+ * 关键词为空时展示「搜索历史」+「热门搜索」（当前搜索域的点赞前 10）。
  */
 @Composable
 fun SearchScreen(
-    initialCategoryId: Long?,
     initialKeyword: String,
     onBack: () -> Unit,
     onOpenCourse: (Long) -> Unit,
     onOpenArticle: (Long) -> Unit,
-    /** 初始搜索类型：1-文章 2-视频课程。从社区进来传 1，直接落到「文章」页 */
+    /** 1-文章 2-视频课程：由入口决定，页面不展示切换 Tab */
     initialType: Int = 2,
     viewModel: SearchViewModel = hiltViewModel()
 ) {
@@ -89,8 +90,8 @@ fun SearchScreen(
     val keyboard = LocalSoftwareKeyboardController.current
     val focusRequester = remember { FocusRequester() }
 
-    LaunchedEffect(initialCategoryId, initialKeyword, initialType) {
-        viewModel.init(initialCategoryId, initialKeyword, initialType)
+    LaunchedEffect(initialKeyword, initialType) {
+        viewModel.init(initialKeyword, initialType)
     }
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
 
@@ -182,21 +183,6 @@ fun SearchScreen(
             )
         }
 
-        TabRow(
-            selectedTabIndex = uiState.type - 1,
-            containerColor = Color.Transparent,
-            contentColor = Primary
-        ) {
-            // 顺序必须与接口 5.1 的 type 对齐：1-文章 2-视频课程
-            listOf("文章", "视频课程").forEachIndexed { index, title ->
-                Tab(
-                    selected = uiState.type == index + 1,
-                    onClick = { viewModel.switchType(index + 1) },
-                    text = { Text(title) }
-                )
-            }
-        }
-
         when {
             uiState.isLoading -> LoadingState()
             uiState.error != null -> ErrorState(
@@ -223,7 +209,7 @@ fun SearchScreen(
                         onClick = {
                             // id 解析不出来时不要跳转到 id=0 的详情页
                             if (item.id <= 0L) return@SearchResultRow
-                            if (uiState.type == 1) onOpenArticle(item.id) else onOpenCourse(item.id)
+                            if (item.isArticle) onOpenArticle(item.id) else onOpenCourse(item.id)
                         }
                     )
                     Box(
@@ -259,61 +245,218 @@ fun SearchScreen(
                     }
                 }
             }
-            else -> {
-                HotWords(
-                    words = uiState.hotWords,
-                    onPick = { word ->
-                        viewModel.onKeywordChange(word)
-                        keyboard?.hide()
-                        viewModel.search()
+            else -> SearchLanding(
+                history = uiState.history,
+                type = uiState.type,
+                hotItems = uiState.hotItems,
+                isHotLoading = uiState.isHotLoading,
+                onPickHistory = { word ->
+                    viewModel.onKeywordChange(word)
+                    keyboard?.hide()
+                    viewModel.search()
+                },
+                onDeleteHistory = viewModel::removeHistory,
+                onClearHistory = viewModel::clearHistory,
+                onOpenHotItem = { item ->
+                    if (item.id > 0L) {
+                        if (item.isArticle) onOpenArticle(item.id) else onOpenCourse(item.id)
                     }
+                }
+            )
+        }
+    }
+}
+
+/**
+ * 未搜索时的落地页：搜索历史在上，热门搜索（当前搜索域的点赞前 10）在下。
+ *
+ * 用 LazyColumn 而不是 Column：热门内容有 10 条，小屏 / 大字号下需要能滚动。
+ */
+@Composable
+private fun SearchLanding(
+    history: List<String>,
+    type: Int,
+    hotItems: List<ContentItemDto>,
+    isHotLoading: Boolean,
+    onPickHistory: (String) -> Unit,
+    onDeleteHistory: (String) -> Unit,
+    onClearHistory: () -> Unit,
+    onOpenHotItem: (ContentItemDto) -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(pageGradientBrush(strong = true)),
+        contentPadding = PaddingValues(bottom = 24.dp)
+    ) {
+        if (history.isNotEmpty()) {
+            item {
+                SectionHeader(
+                    title = "搜索历史",
+                    actionText = "清空",
+                    onAction = onClearHistory
+                )
+            }
+            item {
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    // 最多四行，超出部分裁掉，避免历史把热门搜索挤到屏外
+                    maxLines = 4
+                ) {
+                    history.forEach { word ->
+                        HistoryChip(
+                            word = word,
+                            onClick = { onPickHistory(word) },
+                            onDelete = { onDeleteHistory(word) }
+                        )
+                    }
+                }
+            }
+        }
+
+        item { SectionHeader(title = "热门搜索") }
+        when {
+            isHotLoading -> item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp
+                    )
+                }
+            }
+            hotItems.isEmpty() -> item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 32.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (type == ContentItemDto.TARGET_TYPE_ARTICLE) {
+                            "暂无热门文章"
+                        } else {
+                            "暂无热门课程"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextHint
+                    )
+                }
+            }
+            else -> itemsIndexed(hotItems) { index, item ->
+                HotItemRow(
+                    rank = index + 1,
+                    item = item,
+                    onClick = { onOpenHotItem(item) }
+                )
+                Box(
+                    modifier = Modifier
+                        .padding(start = 16.dp)
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(Divider)
                 )
             }
         }
     }
 }
 
+/**
+ * 搜索历史关键词胶囊。
+ *
+ * 右上角叠一个独立的小叉叉：点胶囊本身发起搜索，点叉叉只删除这一条。
+ * 叉叉用独立 Box 覆盖在胶囊上方，避免两个点击区域互相干扰。
+ */
 @Composable
-private fun HotWords(words: List<String>, onPick: (String) -> Unit) {
-    if (words.isEmpty()) {
-        EmptyState(message = "暂无热门搜索")
-        return
-    }
-    Column(modifier = Modifier.fillMaxSize()) {
-        SectionHeader(title = "热门搜索")
-        androidx.compose.foundation.layout.FlowRow(
+private fun HistoryChip(
+    word: String,
+    onClick: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Box {
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                // 给右上角的叉叉留出位置
+                .padding(top = 6.dp, end = 6.dp)
+                .clickable(onClick = onClick)
         ) {
-            words.forEachIndexed { index, word ->
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = Color.Transparent,
-                    modifier = Modifier.clickable { onPick(word) }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "${index + 1}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (index < 3) Primary else TextHint,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = word,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextPrimary
-                        )
-                    }
-                }
-            }
+            Text(
+                text = word,
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                // 右侧留白，避免文字被叉叉压住
+                modifier = Modifier.padding(start = 12.dp, end = 24.dp, top = 7.dp, bottom = 7.dp)
+            )
         }
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .size(18.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surface)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                .clickable(onClick = onDelete),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = NavIcons.Close,
+                contentDescription = "删除搜索历史",
+                tint = TextHint,
+                modifier = Modifier.size(11.dp)
+            )
+        }
+    }
+}
+
+/** 热门搜索行：一行展示序号 + 标题 + 点赞量，不显示封面（课程 / 文章共用） */
+@Composable
+private fun HotItemRow(
+    rank: Int,
+    item: ContentItemDto,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "$rank",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = if (rank <= 3) Primary else TextHint,
+            modifier = Modifier.width(24.dp)
+        )
+        Text(
+            text = item.title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = "${formatCount(item.likeCount)} 赞",
+            style = MaterialTheme.typography.bodySmall,
+            color = TextSecondary
+        )
     }
 }
 

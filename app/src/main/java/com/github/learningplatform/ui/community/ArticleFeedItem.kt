@@ -12,12 +12,20 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,8 +60,11 @@ fun ArticleFeedItem(
     article: ArticleDto,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    showDivider: Boolean = true
+    showDivider: Boolean = true,
+    /** 传入后条目右下角出现「更多」菜单；为空时不显示，避免未接入举报的列表出现空入口 */
+    onReport: (() -> Unit)? = null
 ) {
+    var menuExpanded by remember { mutableStateOf(false) }
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -131,6 +142,37 @@ fun ArticleFeedItem(
             FeedMetric(NavIcons.FavoriteOutline, article.likeCount, "点赞")
             FeedMetric(NavIcons.StarOutline, article.favoriteCount, "收藏")
             FeedMetric(NavIcons.CommentOutline, article.commentCount, "评论")
+            if (onReport != null) {
+                Spacer(Modifier.weight(1f))
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { menuExpanded = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = NavIcons.MoreVert,
+                            contentDescription = "更多操作",
+                            tint = TextHint,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("举报") },
+                            onClick = {
+                                menuExpanded = false
+                                onReport()
+                            }
+                        )
+                    }
+                }
+            }
         }
 
         if (showDivider) {
