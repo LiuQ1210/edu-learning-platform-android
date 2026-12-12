@@ -10,11 +10,13 @@ import com.github.learningplatform.ui.readableMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import javax.inject.Inject
 
 /** 独立笔记的占位来源：不关联具体文章/视频时使用 */
@@ -23,6 +25,9 @@ private const val SOURCE_ID_STANDALONE = 0L
 
 /** 关键词搜索防抖（毫秒） */
 private const val SEARCH_DEBOUNCE_MS = 350L
+
+/** 笔记保存超时（毫秒）：后端无响应时避免按钮一直停在“保存中…” */
+private const val SAVE_TIMEOUT_MS = 10_000L
 
 data class NotesUiState(
     val isLoading: Boolean = false,
@@ -163,13 +168,16 @@ class NotesViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(saving = true)
             try {
-                noteRepository.updateNote(
-                    note.noteId,
-                    UpdateNoteRequest(
-                        title = _uiState.value.editTitle,
-                        content = _uiState.value.editContent
+                // 后端卡住时按钮会一直停在“保存中…”，加超时兜底，超时后解除并提示重试
+                withTimeout(SAVE_TIMEOUT_MS) {
+                    noteRepository.updateNote(
+                        note.noteId,
+                        UpdateNoteRequest(
+                            title = _uiState.value.editTitle,
+                            content = _uiState.value.editContent
+                        )
                     )
-                )
+                }
                 _uiState.value = _uiState.value.copy(
                     saving = false,
                     message = "已保存",
@@ -182,6 +190,8 @@ class NotesViewModel @Inject constructor(
                         else it
                     }
                 )
+            } catch (e: TimeoutCancellationException) {
+                _uiState.value = _uiState.value.copy(saving = false, message = "保存超时，请检查网络后重试")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -199,6 +209,8 @@ class NotesViewModel @Inject constructor(
                     notes = _uiState.value.notes.filterNot { it.noteId == note.noteId },
                     detailClosed = true
                 )
+                // 列表页持有的是另一个 ViewModel 实例，必须广播后才能同步移除该条
+                NoteEvents.notifyDeleted(note.noteId)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {

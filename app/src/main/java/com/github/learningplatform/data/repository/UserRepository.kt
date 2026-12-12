@@ -250,12 +250,18 @@ class UserRepository @Inject constructor(
     /**
      * 上报观看历史。进短视频/课程播放时调一次；之后可周期性带 position 续报进度。
      * 客户端 targetType 数字 -> 后端字符串。失败不阻塞播放。
+     *
+     * @return 后端是否判定为「首次观看」（firstTime=true 时播放数才 +1）。
+     *         已看过的视频只更新时间，返回 false，页面不应再加播放数。
      */
-    suspend fun reportView(targetType: Int, targetId: Long, position: Int? = null, duration: Int? = null) {
-        val type = ApiTargetType.of(targetType) ?: return
-        try {
-            userApi.reportView(type, targetId, null, position, duration).okBody()
-        } catch (_: Exception) { }
+    suspend fun reportView(targetType: Int, targetId: Long, position: Int? = null, duration: Int? = null): Boolean {
+        val type = ApiTargetType.of(targetType) ?: return false
+        return try {
+            userApi.reportView(type, targetId, null, position, duration)
+                .okBody().payload().bool("firstTime")
+        } catch (_: Exception) {
+            false
+        }
     }
 
     /** 查断点续播位置，返回 position（秒），没有记录返回 0 */

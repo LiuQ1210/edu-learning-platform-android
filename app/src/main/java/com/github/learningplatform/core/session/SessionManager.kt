@@ -6,10 +6,9 @@ import com.github.learningplatform.data.local.PointsBalanceStore
 import com.github.learningplatform.data.local.TaskCenterStore
 import com.github.learningplatform.data.local.UserPreferences
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
@@ -37,12 +36,16 @@ class SessionManager @Inject constructor(
 ) {
     private val handling = AtomicBoolean(false)
 
-    private val _expired = MutableSharedFlow<Unit>(
-        // AppViewModel 在应用启动时就订阅；这里只做短缓冲，避免并发 401 把事件挤掉
-        extraBufferCapacity = 1,
-        onBufferOverflow = BufferOverflow.DROP_OLDEST
-    )
-    val expired: SharedFlow<Unit> = _expired.asSharedFlow()
+    private val _expiredCount = MutableStateFlow(0)
+
+    /**
+     * 会话失效计数。
+     *
+     * 用 StateFlow 而不是 SharedFlow 一次性事件：401 可能发生在订阅者尚未就绪
+     * （冷启动首批请求）或页面切换重组期间，一次性事件没有 replay 会被直接丢掉，
+     * 表现为「提示登录已失效但停在原页面不跳登录」。
+     */
+    val expiredCount: StateFlow<Int> = _expiredCount.asStateFlow()
 
     init {
         // 网络层没有 Hilt 注入入口，通过这个进程级单例把 401 回调进来
@@ -69,7 +72,7 @@ class SessionManager @Inject constructor(
             pointsBalanceStore.clear()
         }
 
-        _expired.tryEmit(Unit)
+        _expiredCount.value += 1
     }
 
     /** 登录成功后重新布防，允许下一次会话失效再次触发 */

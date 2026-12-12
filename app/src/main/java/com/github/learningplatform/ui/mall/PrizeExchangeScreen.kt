@@ -362,14 +362,27 @@ private fun ExchangeBottomBar(
                     color = TextHint
                 )
             }
+            // 余额已知且不够时按钮置灰不可点：此前是可点的蓝按钮，
+            // 点下去才弹「积分不足」，与页面已给出的差额提示重复且容易误触。
+            // 余额为 -1 表示还没取到，保持可点，交给后端最终校验。
+            val insufficient = balance >= 0 && balance < product.points
             Button(
                 onClick = onSubmit,
+                enabled = !insufficient,
                 shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.buttonColors(containerColor = Primary),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Primary,
+                    disabledContainerColor = TextHint.copy(alpha = 0.35f),
+                    disabledContentColor = Color.White
+                ),
                 contentPadding = PaddingValues(horizontal = 28.dp),
                 modifier = Modifier.height(46.dp)
             ) {
-                Text("确认兑换", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    if (insufficient) "积分不足" else "确认兑换",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         }
     }

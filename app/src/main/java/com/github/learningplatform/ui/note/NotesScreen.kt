@@ -36,6 +36,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,11 +50,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.learningplatform.data.remote.dto.NoteDto
 import com.github.learningplatform.ui.common.BackTopBar
 import com.github.learningplatform.ui.common.CommonTextField
 import com.github.learningplatform.ui.common.ErrorState
+import com.github.learningplatform.ui.common.EmptyState
 import com.github.learningplatform.ui.common.LoadingState
 import com.github.learningplatform.ui.common.MetaText
 import com.github.learningplatform.ui.nav.NavIcons
@@ -87,6 +92,26 @@ fun NotesScreen(
             snackbarHostState.showSnackbar(it)
             viewModel.consumeMessage()
         }
+    }
+
+    // 列表页与详情页各自持有 NotesViewModel：详情页删除只更新它自己的 notes。
+    // 详情页删除成功后写入 NoteEvents，列表页读到未消费的删除记录就刷新一次；
+    // 页面重新可见时也刷新，覆盖在别处修改笔记后返回的情况。
+    LaunchedEffect(Unit) {
+        NoteEvents.deletedIds.collect { ids ->
+            if (ids.isNotEmpty()) {
+                NoteEvents.consumeDeleted()
+                viewModel.refresh()
+            }
+        }
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) viewModel.refresh()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     Box(
@@ -135,7 +160,10 @@ fun NotesScreen(
                 uiState.isLoading && uiState.notes.isEmpty() -> LoadingState()
                 uiState.error != null && uiState.notes.isEmpty() ->
                     ErrorState(message = uiState.error.orEmpty(), onRetry = viewModel::refresh)
-                uiState.notes.isEmpty() -> Box(Modifier.fillMaxSize())
+                uiState.notes.isEmpty() -> EmptyState(
+                    message = if (uiState.keyword.isBlank()) "还没有笔记，去文章或视频里记一笔吧"
+                    else "没有找到相关笔记"
+                )
                 else -> LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
                     modifier = Modifier.fillMaxSize(),
@@ -230,7 +258,18 @@ fun NoteDetailScreen(
 
     val note = uiState.currentNote
 
+    // 保存成功/失败/超时都会写 message，详情页必须有自己的提示通道，
+    // 否则保存失败时用户只看到按钮复位、没有任何反馈。
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(uiState.message) {
+        uiState.message?.let {
+            snackbarHostState.showSnackbar(it)
+            viewModel.consumeMessage()
+        }
+    }
+
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             BackTopBar(
                 title = "笔记详情",
