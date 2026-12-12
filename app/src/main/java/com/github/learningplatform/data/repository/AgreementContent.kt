@@ -25,11 +25,16 @@ object AgreementContent {
         "【生效日期】" to EFFECTIVE_DATE,
         "【更新日期】" to EFFECTIVE_DATE,
         "【生效时间】" to EFFECTIVE_DATE,
+        // 后端模板把日期写成了整段占位文案（【YYYY年MM月DD日】），
+        // 只替换「【生效日期】」这类键名匹配不到，页面会直接露出模板占位。
+        "【YYYY年MM月DD日】" to EFFECTIVE_DATE,
+        "[YYYY年MM月DD日]" to EFFECTIVE_DATE,
         // 兼容模板里误用半角方括号的情况
         "[平台名称]" to PLATFORM_NAME,
         "[运营主体名称]" to OPERATOR_NAME,
         "[公司名称]" to OPERATOR_NAME,
-        "[生效日期]" to EFFECTIVE_DATE
+        "[生效日期]" to EFFECTIVE_DATE,
+        "[更新日期]" to EFFECTIVE_DATE
     )
 
     fun replacePlaceholders(raw: String): String {

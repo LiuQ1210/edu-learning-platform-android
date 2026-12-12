@@ -952,6 +952,7 @@ private fun CommentsSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val context = LocalContext.current
     // 从评论通知进来时要定位高亮的评论 id；读取后即清空，避免二次进入重复滚动
     val highlightCommentId = remember {
         VideoCommentHighlightBus.highlightCommentId.also {
@@ -1078,6 +1079,13 @@ private fun CommentsSheet(
                             input = ""
                             replyToUser = null
                             replyToCommentId = null
+                        } else {
+                            // 空内容点击发送没有任何反馈，用户会以为按钮坏了，这里明确提示
+                            android.widget.Toast.makeText(
+                                context,
+                                "请输入评论内容",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
                         }
                     }
                 ) {

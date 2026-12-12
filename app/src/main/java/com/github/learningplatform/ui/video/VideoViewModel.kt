@@ -136,10 +136,24 @@ class VideoViewModel @Inject constructor(
         val state = _uiState.value
         listOfNotNull(state.videos.getOrNull(page), state.videos.getOrNull(page + 1))
             .forEach { ensurePlayUrl(it.courseId) }
-        // 滑到某页即上报一次观看历史（后端首次 +1 播放数，之后覆盖时间）
-        state.videos.getOrNull(page)?.let {
+        // 滑到某页即上报一次观看历史（后端首次 +1 播放数，之后覆盖时间）。
+        // 后端只在首次观看时 +1，因此必须用返回的 firstTime 判定是否回写本地计数：
+        // 之前调完接口不更新状态，页面一直显示进入前的旧数字；
+        // 而无条件 +1 会让已看过的视频比接口多 1，退出重进又跳回去。
+        state.videos.getOrNull(page)?.let { video ->
             viewModelScope.launch {
-                userRepository.reportView(Constants.TARGET_SHORT_VIDEO, it.courseId)
+                val firstTime = userRepository.reportView(Constants.TARGET_SHORT_VIDEO, video.courseId)
+                if (firstTime) {
+                    _uiState.value = _uiState.value.copy(
+                        videos = _uiState.value.videos.map {
+                            if (it.courseId == video.courseId) {
+                                it.copy(viewCount = (it.viewCount ?: 0) + 1)
+                            } else {
+                                it
+                            }
+                        }
+                    )
+                }
             }
         }
     }

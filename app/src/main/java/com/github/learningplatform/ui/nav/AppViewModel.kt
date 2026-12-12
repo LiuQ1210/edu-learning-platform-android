@@ -56,10 +56,12 @@ class AppViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            sessionManager.expired.collect {
-                // 回到未登录态：Activity 重建 / 进程恢复时也会直接落到登录页，不会误入主界面
-                _startState.value = AppStartState.LOGGED_OUT
-                _sessionExpiredCount.value += 1
+            sessionManager.expiredCount.collect { count ->
+                if (count > 0) {
+                    // 回到未登录态：Activity 重建 / 进程恢复时也会直接落到登录页，不会误入主界面
+                    _startState.value = AppStartState.LOGGED_OUT
+                    _sessionExpiredCount.value = count
+                }
             }
         }
     }
