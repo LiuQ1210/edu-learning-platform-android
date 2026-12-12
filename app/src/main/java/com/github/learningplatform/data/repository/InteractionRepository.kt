@@ -19,7 +19,6 @@ import com.github.learningplatform.data.remote.dto.FavoriteToggleResultDto
 import com.github.learningplatform.data.remote.dto.HotReplyDto
 import com.github.learningplatform.data.remote.dto.LikeToggleResultDto
 import com.github.learningplatform.data.remote.dto.ReplyDto
-import com.github.learningplatform.data.remote.dto.ReportRequest
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import javax.inject.Inject
@@ -125,8 +124,9 @@ class InteractionRepository @Inject constructor(
         ).okBody().payload()
         return CreateCommentResponse(
             commentId = data.long("commentId"),
-            status = 1,
-            createTime = ""
+            // 后端命中违禁词时返回 status=0（评论进入审核，不立刻展示），正常返回 1
+            status = if (data["status"] != null) data.int("status") else 1,
+            createTime = data.str("createTime")
         )
     }
 
@@ -175,18 +175,8 @@ class InteractionRepository @Inject constructor(
         }
     }
 
-    suspend fun toggleCommentLike(commentId: Long): LikeToggleResultDto {
-        // 后端 comment 表没有点赞字段，暂用本地点赞态占位
-        return LikeToggleResultDto(isLiked = true, likeCount = 13)
-    }
-
-    suspend fun reportComment(commentId: Long, request: ReportRequest) {
-        // 后端未提供评论举报接口
-    }
-
-    /** 转发成功后上报。platform: 1微信 2QQ 3微博 4复制链接 5其他（后端未提供） */
-    suspend fun recordShare(targetType: Int, targetId: Long, platform: Int) {
-    }
+    // 评论点赞 / 转发表：后端 comment 与 share 接口均未提供，按“不实现”处理。
+    // 帖子/评论举报已由 ReportRepository 对接 `/api/v1/report/post|comment`，不在本仓库。
 }
 
 /**

@@ -27,6 +27,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,11 +42,13 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.learningplatform.data.ad.TakuAds
+import com.github.learningplatform.domain.model.ReportTarget
 import com.github.learningplatform.ui.ad.TakuNativeAdCard
 import com.github.learningplatform.ui.common.EmptyState
 import com.github.learningplatform.ui.common.ErrorState
 import com.github.learningplatform.ui.common.LoadingState
 import com.github.learningplatform.ui.nav.NavIcons
+import com.github.learningplatform.ui.report.ReportDialog
 import com.github.learningplatform.ui.theme.Divider
 import com.github.learningplatform.ui.theme.Primary
 import com.github.learningplatform.ui.theme.TextHint
@@ -69,6 +74,8 @@ fun CommunityScreen(
     viewModel: CommunityViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    // 社区信息流里直接举报帖子：弹窗目标为空时不显示
+    var reportTarget by remember { mutableStateOf<ReportTarget?>(null) }
 
     Column(
         modifier = Modifier
@@ -118,7 +125,10 @@ fun CommunityScreen(
                     items(uiState.articles.take(nativePosition), key = { it.articleId }) { article ->
                         ArticleFeedItem(
                             article = article,
-                            onClick = { onOpenArticle(article.articleId) }
+                            onClick = { onOpenArticle(article.articleId) },
+                            onReport = {
+                                reportTarget = ReportTarget.post(article.articleId, article.title)
+                            }
                         )
                     }
 
@@ -142,7 +152,10 @@ fun CommunityScreen(
                     items(uiState.articles.drop(nativePosition), key = { it.articleId }) { article ->
                         ArticleFeedItem(
                             article = article,
-                            onClick = { onOpenArticle(article.articleId) }
+                            onClick = { onOpenArticle(article.articleId) },
+                            onReport = {
+                                reportTarget = ReportTarget.post(article.articleId, article.title)
+                            }
                         )
                     }
 
@@ -174,6 +187,10 @@ fun CommunityScreen(
                 }
             }
         }
+    }
+
+    reportTarget?.let { target ->
+        ReportDialog(target = target, onDismiss = { reportTarget = null })
     }
 }
 

@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,8 +43,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.learningplatform.data.remote.dto.ArticleDto
+import com.github.learningplatform.domain.model.ReportTarget
 import com.github.learningplatform.ui.common.BackTopBar
 import com.github.learningplatform.ui.common.EmptyState
 import com.github.learningplatform.ui.common.ErrorState
@@ -52,6 +57,7 @@ import com.github.learningplatform.ui.common.MetaText
 import com.github.learningplatform.ui.common.NetImage
 import com.github.learningplatform.ui.common.formatCount
 import com.github.learningplatform.ui.nav.NavIcons
+import com.github.learningplatform.ui.report.ReportDialog
 import com.github.learningplatform.ui.theme.Divider
 import com.github.learningplatform.ui.theme.pageGradientBrush
 import com.github.learningplatform.ui.theme.Primary
@@ -88,13 +94,26 @@ private fun statusLabel(status: Int): Pair<String, Color> = when (status) {
 fun MyArticlesScreen(
     onBack: () -> Unit,
     onOpenArticle: (Long) -> Unit,
-    onEdit: (Long) -> Unit,
     onPublish: () -> Unit,
+    onEditArticle: (Long) -> Unit,
     viewModel: MyArticlesViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var pendingDelete by remember { mutableStateOf<ArticleDto?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    // 从编辑页返回时刷新：编辑保存成功会推进 ArticleEvents 版本号，
+    // 版本号记在 ViewModel 里，列表页重新组合也不会丢。
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        // 返回时页面可能是重新组合出来的，先主动检查一次再挂 observer
+        viewModel.refreshIfEdited()
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) viewModel.refreshIfEdited()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     // 删除失败等都会写 message，必须展示
     LaunchedEffect(uiState.message) {
@@ -152,7 +171,7 @@ modifier = Modifier
                         MyArticleRow(
                             article = article,
                             onClick = { onOpenArticle(article.articleId) },
-                            onEdit = { onEdit(article.articleId) },
+                            onEdit = { onEditArticle(article.articleId) },
                             onDelete = { pendingDelete = article }
                         )
                         Box(
@@ -277,6 +296,7 @@ private fun MyArticleRow(
         }
 
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            // 编辑走 POST /post/edit，保存后服务端会重新置为待审核
             Text(
                 text = "编辑",
                 style = MaterialTheme.typography.labelSmall,
@@ -313,6 +333,7 @@ fun TagArticlesScreen(
     viewModel: TagArticlesViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    var reportTarget by remember { mutableStateOf<ReportTarget?>(null) }
     LaunchedEffect(tagId) { viewModel.load(tagId) }
 
     Column(
@@ -370,7 +391,10 @@ fun TagArticlesScreen(
                 items(uiState.articles, key = { it.articleId }) { article ->
                     com.github.learningplatform.ui.community.ArticleFeedItem(
                         article = article,
-                        onClick = { onOpenArticle(article.articleId) }
+                        onClick = { onOpenArticle(article.articleId) },
+                        onReport = {
+                            reportTarget = ReportTarget.post(article.articleId, article.title)
+                        }
                     )
                 }
                 item {
@@ -394,5 +418,9 @@ fun TagArticlesScreen(
                 }
             }
         }
+    }
+
+    reportTarget?.let { target ->
+        ReportDialog(target = target, onDismiss = { reportTarget = null })
     }
 }
