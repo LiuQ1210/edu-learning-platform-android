@@ -117,6 +117,9 @@ fun CourseDetailScreen(
     var purchasePrompt by remember { mutableStateOf(false) }
     // 退出免费课程前的二次确认
     var quitPrompt by remember { mutableStateOf(false) }
+    // 课程简介默认折叠到三行。状态提到页面级：LazyColumn 会回收划出屏幕的 item，
+    // 放在 item 内部的话往下翻再回来会莫名其妙被收起。
+    var introExpanded by remember(courseId) { mutableStateOf(false) }
 
     LaunchedEffect(courseId) { viewModel.load(courseId) }
 
@@ -311,15 +314,13 @@ fun CourseDetailScreen(
                         )
                     }
 
-                    item {
-                        SectionHeader(title = "课程简介")
-                    }
-                    item {
-                        Text(
-                            text = detail.description.ifBlank { "暂无简介" },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary,
-                            modifier = Modifier.padding(horizontal = 16.dp)
+                    item { SectionHeader(title = "课程简介") }
+                    item(key = "course-intro") {
+                        CourseIntro(
+                            text = detail.description,
+                            expanded = introExpanded,
+                            onExpand = { introExpanded = true },
+                            onCollapse = { introExpanded = false }
                         )
                     }
 
@@ -501,6 +502,77 @@ private fun CourseHeader(
                 append(formatCount(detail.viewCount)).append(" 人观看过")
             }
         )
+    }
+}
+
+/** 课程简介折叠后固定显示的行数 */
+private const val IntroCollapsedLines = 3
+
+/**
+ * 课程简介：超过三行折叠为三行 + …，点「展开全部」（或直接点正文）看全文，展开后给「收起」。
+ *
+ * 是否超长不按字符数猜，而是看三行布局的真实测量结果 `hasVisualOverflow`：
+ * 刚好三行、或末尾只差半个字的简介不会冒出一个没用的「展开全部」。
+ */
+@Composable
+private fun CourseIntro(
+    text: String,
+    expanded: Boolean,
+    onExpand: () -> Unit,
+    onCollapse: () -> Unit
+) {
+    val body = text.ifBlank { "暂无简介" }
+    // 折叠态有没有被截断；换成另一门课的简介时重新判定
+    var overflow by remember(body) { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+    ) {
+        Text(
+            text = body,
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextSecondary,
+            maxLines = if (expanded) Int.MAX_VALUE else IntroCollapsedLines,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = { result ->
+                // 只在折叠态记录：展开后的溢出只是长文超出屏幕，不代表三行被截断，
+                // 写回去会让「收起」之后再判定失真
+                if (!expanded && overflow != result.hasVisualOverflow) {
+                    overflow = result.hasVisualOverflow
+                }
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                // 折叠且确实被截断时整段可点，不用非得点中下面那行小字
+                .then(
+                    if (!expanded && overflow) Modifier.clickable { onExpand() } else Modifier
+                )
+        )
+        if (expanded || overflow) {
+            Row(
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { if (expanded) onCollapse() else onExpand() }
+                    .padding(horizontal = 4.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (expanded) "收起" else "展开全部",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Primary,
+                    fontWeight = FontWeight.Medium
+                )
+                Spacer(Modifier.width(2.dp))
+                Text(
+                    text = if (expanded) "▴" else "▾",
+                    fontSize = 10.sp,
+                    color = Primary
+                )
+            }
+        }
     }
 }
 
