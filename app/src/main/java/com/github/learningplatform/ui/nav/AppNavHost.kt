@@ -42,6 +42,7 @@ import com.github.learningplatform.ui.theme.TabCommunityWash
 import com.github.learningplatform.ui.theme.TabProfileInk
 import com.github.learningplatform.ui.theme.TabProfileWash
 import com.github.learningplatform.ui.article.ArticleEditScreen
+import com.github.learningplatform.ui.article.MyArticlesScreen
 import com.github.learningplatform.ui.article.TagArticlesScreen
 import com.github.learningplatform.ui.auth.ForgotPasswordScreen
 import com.github.learningplatform.ui.auth.LoginScreen
@@ -52,7 +53,6 @@ import com.github.learningplatform.ui.checkin.TaskCenterNavBus
 import com.github.learningplatform.ui.checkin.TaskCenterTarget
 import com.github.learningplatform.ui.community.CommunityScreen
 import com.github.learningplatform.ui.community.TopicSquareScreen
-import com.github.learningplatform.ui.course.CategoryAllScreen
 import com.github.learningplatform.ui.course.CourseCartScreen
 import com.github.learningplatform.ui.course.CourseCheckoutScreen
 import com.github.learningplatform.ui.course.CourseDetailScreen
@@ -471,7 +471,6 @@ fun MainScaffold(
                 HomeScreen(
                     onOpenSearch = { navController.navigate(Routes.search()) },
                     onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) },
-                    onOpenAllCategories = { navController.navigate(Routes.CATEGORY_ALL) },
                     onOpenCourse = { navController.navigate(Routes.courseDetail(it)) },
                     onOpenAxing = { onOpenAxing(0L, "") },
                     onOpenCart = { navController.navigate(Routes.COURSE_CART) }
@@ -500,7 +499,7 @@ fun MainScaffold(
                 CommunityScreen(
                     onOpenArticle = { navController.navigate(Routes.articleDetail(it)) },
                     onOpenPublish = { navController.navigate(Routes.ARTICLE_PUBLISH) },
-                    // 社区搜索默认落到「文章」页（type=1）
+                    // 社区搜索只搜文章（type=1），课程首页搜索只搜课程（默认 type=2）
                     onOpenSearch = { navController.navigate(Routes.search(type = 1)) },
                     onOpenTopics = { navController.navigate(Routes.TOPIC_SQUARE) }
                 )
@@ -586,10 +585,6 @@ fun MainScaffold(
             composable(
                 route = Routes.SEARCH,
                 arguments = listOf(
-                    navArgument("categoryId") {
-                        type = NavType.LongType
-                        defaultValue = 0L
-                    },
                     navArgument("keyword") {
                         type = NavType.StringType
                         defaultValue = ""
@@ -601,20 +596,11 @@ fun MainScaffold(
                 )
             ) { entry ->
                 SearchScreen(
-                    initialCategoryId = entry.arguments?.getLong("categoryId")?.takeIf { it > 0L },
                     initialKeyword = entry.arguments?.getString("keyword").orEmpty(),
                     initialType = entry.arguments?.getInt("type") ?: 2,
                     onBack = { navController.popBackStack() },
                     onOpenCourse = { navController.navigate(Routes.courseDetail(it)) },
                     onOpenArticle = { navController.navigate(Routes.articleDetail(it)) }
-                )
-            }
-
-            composable(Routes.CATEGORY_ALL) {
-                CategoryAllScreen(
-                    onBack = { navController.popBackStack() },
-                    // 选分类后进入带 categoryId 的搜索页（搜索页按分类列内容）
-                    onOpenCategory = { navController.navigate(Routes.search(categoryId = it)) }
                 )
             }
 
@@ -627,19 +613,19 @@ fun MainScaffold(
                     articleId = entry.arguments?.getLong("articleId") ?: 0L,
                     onBack = { navController.popBackStack() },
                     onOpenAuthor = { navController.navigate(Routes.blogHome(it)) },
-                    onEdit = { navController.navigate(Routes.articleEdit(it)) },
-                    onOpenTag = { navController.navigate(Routes.tagArticles(it)) }
+                    onOpenTag = { navController.navigate(Routes.tagArticles(it)) },
+                    onEdit = { navController.navigate(Routes.articleEdit(it)) }
                 )
             }
 
             composable(Routes.ARTICLE_PUBLISH) {
                 ArticleEditScreen(
-                    articleId = 0L,
                     onBack = { navController.popBackStack() },
-                    onPublished = { navController.popBackStack() }
+                    onSaved = { navController.popBackStack() }
                 )
             }
 
+            // 编辑已有文章：详情页 / 我的发布 / 我的主页都从这里进
             composable(
                 route = Routes.ARTICLE_EDIT,
                 arguments = listOf(navArgument("articleId") { type = NavType.LongType })
@@ -647,7 +633,17 @@ fun MainScaffold(
                 ArticleEditScreen(
                     articleId = entry.arguments?.getLong("articleId") ?: 0L,
                     onBack = { navController.popBackStack() },
-                    onPublished = { navController.popBackStack() }
+                    onSaved = { navController.popBackStack() }
+                )
+            }
+
+            // 我的发布：后端 /post/myList 已实现，这里接上页面（状态筛选在客户端做）
+            composable(Routes.MY_ARTICLES) {
+                MyArticlesScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenArticle = { navController.navigate(Routes.articleDetail(it)) },
+                    onPublish = { navController.navigate(Routes.ARTICLE_PUBLISH) },
+                    onEditArticle = { navController.navigate(Routes.articleEdit(it)) }
                 )
             }
 
@@ -872,7 +868,9 @@ fun MainScaffold(
                     onOpenArticle = { navController.navigate(Routes.articleDetail(it)) },
                     onOpenCourse = { navController.navigate(Routes.courseDetail(it)) },
                     isSelf = isSelf,
-                    onEdit = { navController.navigate(Routes.EDIT_PROFILE) }
+                    onEdit = { navController.navigate(Routes.EDIT_PROFILE) },
+                    onOpenMyArticles = { navController.navigate(Routes.MY_ARTICLES) },
+                    onEditArticle = { navController.navigate(Routes.articleEdit(it)) }
                 )
             }
         }

@@ -99,7 +99,6 @@ import kotlinx.coroutines.flow.filter
 fun HomeScreen(
     onOpenSearch: () -> Unit,
     onOpenNotifications: () -> Unit,
-    onOpenAllCategories: () -> Unit,
     onOpenCourse: (Long) -> Unit,
     onOpenAxing: () -> Unit,
     onOpenCart: () -> Unit = {},
@@ -157,7 +156,6 @@ fun HomeScreen(
             ) {
                 CourseFeed(
                     uiState = uiState,
-                    onOpenAllCategories = onOpenAllCategories,
                     onOpenCourse = onOpenCourse,
                     onLoadMore = viewModel::loadMore
                 )
@@ -489,7 +487,6 @@ private fun HomeTopBar(
 @Composable
 private fun CourseFeed(
     uiState: HomeUiState,
-    onOpenAllCategories: () -> Unit,
     onOpenCourse: (Long) -> Unit,
     onLoadMore: () -> Unit
 ) {
@@ -684,6 +681,12 @@ private enum class CourseSort(val label: String) {
     NEWEST("最新")
 }
 
+/** 卡内封面高度：固定，否则不同比例的封面会把卡片撑出高矮差 */
+private val CourseCardCoverHeight = 90.dp
+
+/** 封面以下的文字区高度（1x 字体下的估算值：标题 1 行 + 副标题 1 行 + 价格 1 行） */
+private val CourseCardTextHeight = 78.dp
+
 @Composable
 private fun CourseCard(
     course: CourseDto,
@@ -693,8 +696,15 @@ private fun CourseCard(
     joined: Boolean = false,
     onOpenCourse: (Long) -> Unit
 ) {
+    // 卡片高度 = 封面 + 上下内边距（16dp）+ 文字区。三行文字都锁成单行，
+    // 所以同分类下每张卡尺寸一致；文字区随 fontScale 缩放，大字号下不会把价格裁掉。
+    val fontScale = LocalDensity.current.fontScale
+    val cardHeight = CourseCardCoverHeight + 16.dp + CourseCardTextHeight * fontScale
+
     Column(
         modifier = modifier
+            // 固定尺寸：卡片内容只占一行时也不会比其他卡矮，网格看起来是整齐的格子
+            .height(cardHeight)
             .clip(RoundedCornerShape(12.dp))
             // 浅色下 surface 即白色，深色下自动变深蓝灰
             .background(MaterialTheme.colorScheme.surface)
@@ -706,7 +716,7 @@ private fun CourseCard(
                 url = course.coverUrl,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(90.dp),
+                    .height(CourseCardCoverHeight),
                 radius = 12.dp
             )
             Icon(
@@ -719,13 +729,20 @@ private fun CourseCard(
                     .size(18.dp)
             )
         }
-        Column(modifier = Modifier.padding(8.dp)) {
+        // 占满封面以下的剩余高度：价格用 weight 顶到底部，所有卡的价格行落在同一基线上
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(8.dp)
+        ) {
             Text(
                 text = course.title,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = TextPrimary,
-                maxLines = 2,
+                // 标题只留一行：超出可用宽度就用省略号，卡片高度因此不会被长标题改变
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(4.dp))
@@ -741,9 +758,12 @@ private fun CourseCard(
             Text(
                 text = metric + viewers,
                 style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary
+                color = TextSecondary,
+                // 副标题同样单行省略：窄屏下「人数 · 观看」也不会折行把卡片撑高
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.weight(1f))
             // 已购/已加入的课不再重复报价，只留一个中性状态标记（高度与原价签一致）
             val price = coursePriceOf(course)
             if (joined) {
