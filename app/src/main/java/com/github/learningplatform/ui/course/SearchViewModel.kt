@@ -2,6 +2,7 @@ package com.github.learningplatform.ui.course
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.github.learningplatform.data.local.UserPreferences
 import com.github.learningplatform.data.remote.dto.ContentItemDto
 import com.github.learningplatform.data.repository.SearchRepository
 import com.github.learningplatform.ui.readableMessage
@@ -18,9 +19,13 @@ import javax.inject.Inject
 data class SearchUiState(
 
     val keyword: String = "",
+    /** 1-文章 2-视频课程：由入口决定，页面不再提供切换 Tab */
     val type: Int = 2,
-    val categoryId: Long? = null,
-    val hotWords: List<String> = emptyList(),
+    /** 本机搜索历史，最新在前；为空时不展示历史区块 */
+    val history: List<String> = emptyList(),
+    /** 热门搜索：按当前搜索域取点赞量前 10（课程或文章） */
+    val hotItems: List<ContentItemDto> = emptyList(),
+    val isHotLoading: Boolean = false,
     val isLoading: Boolean = false,
     val isLoadingMore: Boolean = false,
     val error: String? = null,
@@ -35,11 +40,15 @@ data class SearchUiState(
 /**
  * 搜索（接口文档 5.1 / 5.2）。
  *
- * type: 1-文章 2-视频课程。切换类型会清空结果并重新查询。
+ * 页面不展示「文章 / 视频课程」Tab，按入口决定搜索域：
+ *  - 课程首页进入：type=2，只搜课程视频
+ *  - 社区进入：type=1，只搜文章帖子
+ * 关键词为空时展示搜索历史与当前域的热门内容。
  */
 @HiltViewModel
 class SearchViewModel @Inject constructor(
-    private val searchRepository: SearchRepository
+    private val searchRepository: SearchRepository,
+    private val userPreferences: UserPreferences
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SearchUiState())
@@ -47,38 +56,40 @@ class SearchViewModel @Inject constructor(
 
     private var initialized = false
 
-    fun init(categoryId: Long?, keyword: String, initialType: Int = 2) {
+    init {
+        // 搜索历史是本地 Flow：新增 / 清空后页面自动刷新，不用手动通知
+        viewModelScope.launch {
+            userPreferences.searchHistory.collect { words ->
+                _uiState.value = _uiState.value.copy(history = words)
+            }
+        }
+    }
+
+    fun init(keyword: String, initialType: Int = 2) {
         if (initialized) return
         initialized = true
         _uiState.value = _uiState.value.copy(
-            categoryId = categoryId,
             keyword = keyword,
-            // 调用方指定的类型优先（从社区进来是 1-文章）；
-            // 带分类进入时固定看视频课程，因为分类页列的是课程
-            type = if (categoryId != null) 2 else initialType
+            // 入口决定搜索域：从课程首页进来只搜课程，从社区进来只搜文章
+            type = initialType
         )
-        loadHotWords()
-        // 从分类页进来时 keyword 为空，但 categoryId 有值，也要自动加载该分类课程
-        if (keyword.isNotBlank() || categoryId != null) search()
+        loadHotContent()
+        if (keyword.isNotBlank()) search()
     }
 
     fun onKeywordChange(value: String) {
         _uiState.value = _uiState.value.copy(
             keyword = value,
-            // 清空输入后回到热词页
+            // 清空输入后回到搜索历史 / 热门搜索页
             searched = if (value.isBlank()) false else _uiState.value.searched
         )
     }
 
-    fun switchType(type: Int) {
-        if (type == _uiState.value.type) return
-        _uiState.value = _uiState.value.copy(type = type, searched = false, results = emptyList())
-        if (_uiState.value.keyword.isNotBlank()) search()
-    }
-
     fun search() {
         val keyword = _uiState.value.keyword.trim()
-        if (keyword.isBlank() && _uiState.value.categoryId == null) return
+        if (keyword.isBlank()) return
+        // 真正发起搜索时才写历史；翻页不重复记录
+        viewModelScope.launch { userPreferences.recordSearchHistory(keyword) }
         load(reset = true)
     }
 
@@ -88,15 +99,35 @@ class SearchViewModel @Inject constructor(
         load(reset = false)
     }
 
-    private fun loadHotWords() {
+    /** 删除单条搜索历史（胶囊右上角的叉叉）。 */
+    fun removeHistory(keyword: String) {
+        viewModelScope.launch { userPreferences.removeSearchHistory(keyword) }
+    }
+
+    /** 清空搜索历史（页面「清空」入口）。 */
+    fun clearHistory() {
+        viewModelScope.launch { userPreferences.clearSearchHistory() }
+    }
+
+    private fun loadHotContent() {
+        val type = _uiState.value.type
         viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isHotLoading = true)
             try {
-                val words = searchRepository.getHotWords()
-                _uiState.value = _uiState.value.copy(hotWords = words.map { it.keyword })
+                val items = if (type == ContentItemDto.TARGET_TYPE_ARTICLE) {
+                    searchRepository.getHotPosts()
+                } else {
+                    searchRepository.getHotCourses()
+                }
+                _uiState.value = _uiState.value.copy(
+                    hotItems = items,
+                    isHotLoading = false
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                // 热词失败不阻塞搜索
+                // 热门内容失败不阻塞搜索，页面展示空态
+                _uiState.value = _uiState.value.copy(isHotLoading = false)
             }
         }
     }
@@ -118,7 +149,6 @@ class SearchViewModel @Inject constructor(
                 val page = searchRepository.searchPage(
                     keyword = snapshot.keyword.trim().ifBlank { null },
                     type = snapshot.type,
-                    categoryId = snapshot.categoryId,
                     pageNum = nextPage
                 )
                 if (_uiState.value.isStaleRequest(generation)) return@launch

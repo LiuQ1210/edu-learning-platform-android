@@ -8,10 +8,13 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.github.learningplatform.core.constants.Constants
+import com.github.learningplatform.core.network.AppJson
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -47,6 +50,8 @@ class UserPreferences @Inject constructor(
         val SHIP_DETAIL = stringPreferencesKey("ship_detail")
         /** 是否已同意《用户协议》《隐私政策》：勾选过一次后不再重复要求 */
         val AGREED = booleanPreferencesKey("agreement_agreed")
+        /** 搜索历史（JSON 字符串），后端没有该接口，只存本机 */
+        val SEARCH_HISTORY = stringPreferencesKey("search_history")
     }
 
     val token: Flow<String> = context.appDataStore.data.map { it[Keys.TOKEN] ?: "" }
@@ -58,6 +63,11 @@ class UserPreferences @Inject constructor(
 
     /** 是否已同意协议；勾选过一次后默认勾选，不重复要求 */
     val agreementAgreed: Flow<Boolean> = context.appDataStore.data.map { it[Keys.AGREED] ?: false }
+
+    /** 搜索历史，最新在前；最多保留 [SEARCH_HISTORY_MAX] 条 */
+    val searchHistory: Flow<List<String>> = context.appDataStore.data.map { prefs ->
+        decodeSearchHistory(prefs[Keys.SEARCH_HISTORY])
+    }
 
     /** 登录态判断：有 token 即视为已登录 */
     val isLoggedIn: Flow<Boolean> = token.map { it.isNotBlank() }
@@ -99,6 +109,34 @@ class UserPreferences @Inject constructor(
                 ThemeMode.SYSTEM -> "system"
             }
         }
+    }
+
+    /** 记录一次搜索：已存在的关键词移到最前，超出上限丢弃最旧的。 */
+    suspend fun recordSearchHistory(keyword: String) {
+        context.appDataStore.edit { prefs ->
+            prefs[Keys.SEARCH_HISTORY] = encodeSearchHistory(
+                mergeSearchHistory(
+                    current = decodeSearchHistory(prefs[Keys.SEARCH_HISTORY]),
+                    keyword = keyword,
+                    maxSize = SEARCH_HISTORY_MAX
+                )
+            )
+        }
+    }
+
+    /** 删除单条搜索历史（去重时忽略大小写）。 */
+    suspend fun removeSearchHistory(keyword: String) {
+        context.appDataStore.edit { prefs ->
+            prefs[Keys.SEARCH_HISTORY] = encodeSearchHistory(
+                decodeSearchHistory(prefs[Keys.SEARCH_HISTORY])
+                    .filterNot { it.equals(keyword.trim(), ignoreCase = true) }
+            )
+        }
+    }
+
+    /** 清空全部搜索历史。 */
+    suspend fun clearSearchHistory() {
+        context.appDataStore.edit { it.remove(Keys.SEARCH_HISTORY) }
     }
 
     /** 一次性读取 token（供拦截器同步调用） */
@@ -161,7 +199,7 @@ class UserPreferences @Inject constructor(
     }
 
     /**
-     * 退出登录时清除：登录态资料、收货地址；
+     * 退出登录时清除：登录态资料、收货地址、搜索历史；
      * 保留最近手机号（下次登录回填）、主题模式、协议同意标记。
      */
     suspend fun clearOnLogout() {
@@ -175,9 +213,45 @@ class UserPreferences @Inject constructor(
             p.remove(Keys.SHIP_PHONE)
             p.remove(Keys.SHIP_REGION)
             p.remove(Keys.SHIP_DETAIL)
+            // 搜索历史属于个人使用痕迹，退出登录一并清掉，避免下个账号看到
+            p.remove(Keys.SEARCH_HISTORY)
         }
     }
 }
+
+/** 搜索历史最多保留条数 */
+private const val SEARCH_HISTORY_MAX = 10
+
+/**
+ * 合并一条新搜索词：去重（忽略大小写）、置顶、截断。
+ *
+ * 抽成纯函数便于单测，不依赖 Android DataStore。
+ */
+internal fun mergeSearchHistory(
+    current: List<String>,
+    keyword: String,
+    maxSize: Int = SEARCH_HISTORY_MAX
+): List<String> {
+    val word = keyword.trim()
+    if (word.isEmpty()) return current.take(maxSize.coerceAtLeast(0))
+    if (maxSize <= 0) return emptyList()
+    return buildList {
+        add(word)
+        current.forEach { old ->
+            if (old.isNotBlank() && !old.equals(word, ignoreCase = true)) add(old)
+        }
+    }.take(maxSize)
+}
+
+private fun decodeSearchHistory(raw: String?): List<String> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return runCatching {
+        AppJson.decodeFromString(ListSerializer(String.serializer()), raw)
+    }.getOrDefault(emptyList())
+}
+
+private fun encodeSearchHistory(words: List<String>): String =
+    AppJson.encodeToString(ListSerializer(String.serializer()), words)
 
 /** 主题模式：跟随系统 / 强制浅色 / 强制深色 */
 enum class ThemeMode {

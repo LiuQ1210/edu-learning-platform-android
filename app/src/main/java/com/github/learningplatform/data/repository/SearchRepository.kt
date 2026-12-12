@@ -22,13 +22,14 @@ import javax.inject.Singleton
 /**
  * 搜索仓库。
  *
- * 后端已实现三个分域搜索接口，客户端按内容类型分流：
- *  - `type=1` 文章：GET /api/v1/search/post
- *  - `type=2` 视频课程：GET /api/v1/search/course
- *  - 分类页点进来（有关键词为空 + categoryId）：走课程列表接口按分类浏览
+ * 搜索页不展示「文章 / 视频课程」Tab，但按入口区分搜索域：
+ *  - 课程首页进入（type=2）：GET /api/v1/search/course，只搜课程视频
+ *  - 社区进入（type=1）：GET /api/v1/search/post，只搜文章帖子
+ *  - 课程搜索不支持按分类过滤
  *
- * 搜索热词走 /api/v1/search/hot-words；后端没有采集数据时返回空列表，
- * 由搜索页展示「暂无热门搜索」空态，客户端不再内置热词样例。
+ * 「热门搜索」也按当前搜索域取点赞榜：
+ *  - 课程：GET /api/v1/course/list?sortBy=likeCount
+ *  - 文章：GET /api/v1/search/post?sortBy=likeCount（空关键词返回全部）
  */
 @Singleton
 class SearchRepository @Inject constructor(
@@ -37,31 +38,49 @@ class SearchRepository @Inject constructor(
 ) {
 
     /**
-     * 搜索结果。
+     * 搜索结果：按当前搜索域只查课程或只查文章，不按分类过滤。
      *
-     * 后端三个搜索接口都不支持 categoryId，所以「从分类页进入、还没输入关键词」
-     * 的场景直接查课程列表；一旦用户输入关键词，就按关键词全局搜索。
+     * @param type 1-文章 2-视频课程；由入口决定，页面不提供切换
      */
     suspend fun searchPage(
         keyword: String?,
         type: Int,
-        categoryId: Long? = null,
         pageNum: Int = 1,
         pageSize: Int = 20
     ): PageData<ContentItemDto> {
-        if (categoryId != null && keyword.isNullOrBlank()) {
-            val page = courseRepository.getCourses(
-                pageNum = pageNum,
-                pageSize = pageSize,
-                categoryId = categoryId
-            )
-            return PageData(total = page.total, list = page.list.map { it.toContentItem() })
+        if (keyword.isNullOrBlank()) {
+            return PageData(total = 0, list = emptyList())
         }
         return when (type) {
             ContentItemDto.TARGET_TYPE_ARTICLE -> searchPosts(keyword, pageNum, pageSize)
             else -> searchCourses(keyword, pageNum, pageSize)
         }
     }
+
+    /**
+     * 热门搜索（课程）：按点赞量倒序取前 [limit] 门课程。
+     *
+     * `sortBy=likeCount` 由后端排序；客户端再排一次并截断，保证展示顺序按点赞量倒序。
+     */
+    suspend fun getHotCourses(limit: Int = 10): List<ContentItemDto> {
+        val page = courseRepository.getCourses(
+            pageNum = 1,
+            pageSize = limit,
+            sortBy = "likeCount"
+        )
+        return page.list
+            .map { it.toContentItem() }
+            .sortedByDescending { it.likeCount }
+            .take(limit)
+    }
+
+    /**
+     * 热门搜索（文章）：关键词留空，后端会按点赞量倒序返回已发布文章。
+     */
+    suspend fun getHotPosts(limit: Int = 10): List<ContentItemDto> =
+        searchPosts(keyword = null, pageNum = 1, pageSize = limit).list
+            .sortedByDescending { it.likeCount }
+            .take(limit)
 
     private suspend fun searchPosts(
         keyword: String?,
@@ -92,10 +111,10 @@ class SearchRepository @Inject constructor(
     }
 
     /**
-     * 搜索热词：优先调后端 `GET /api/v1/search/hot-words`。
+     * 搜索热词：调后端 `GET /api/v1/search/hot-words`。
      *
-     * 后端暂无搜索日志时 `hotWordList` 返回空数组，客户端如实返回空列表，
-     * 不再用本地热词样例填充；接口异常同样返回空列表，不阻塞搜索。
+     * 搜索页的「热门搜索」已改为课程点赞榜，热词暂不在页面展示；
+     * 这里保留解析与空列表兜底，供后续联想词 / 热词入口复用。
      */
     suspend fun getHotWords(size: Int = 10): List<HotWordDto> {
         return try {
