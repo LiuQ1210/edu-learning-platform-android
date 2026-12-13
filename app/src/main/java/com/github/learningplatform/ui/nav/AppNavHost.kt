@@ -694,8 +694,7 @@ fun MainScaffold(
             // 我的订单：课程订单 + 积分兑换（都走后端，按当前登录用户过滤）
             composable(Routes.MY_ORDERS) {
                 MyOrdersScreen(
-                    onBack = { navController.popBackStack() },
-                    onOpenCourse = { navController.navigate(Routes.courseDetail(it)) }
+                    onBack = { navController.popBackStack() }
                 )
             }
 

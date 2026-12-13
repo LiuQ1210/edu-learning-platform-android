@@ -66,7 +66,6 @@ import com.github.learningplatform.ui.theme.pageGradientBrush
 @Composable
 fun MyOrdersScreen(
     onBack: () -> Unit,
-    onOpenCourse: (Long) -> Unit,
     viewModel: MyOrdersViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -94,7 +93,6 @@ fun MyOrdersScreen(
                     error = uiState.courseError,
                     orders = uiState.courseOrders,
                     actionOrderId = uiState.courseActionOrderId,
-                    onOpenCourse = onOpenCourse,
                     onPay = viewModel::payCourseOrder,
                     onCancel = { cancelTarget = it },
                     onRetry = viewModel::load
@@ -176,7 +174,6 @@ private fun CourseOrdersTab(
     error: String?,
     orders: List<CourseOrder>,
     actionOrderId: Long?,
-    onOpenCourse: (Long) -> Unit,
     onPay: (CourseOrder) -> Unit,
     onCancel: (CourseOrder) -> Unit,
     onRetry: () -> Unit
@@ -206,7 +203,6 @@ private fun CourseOrdersTab(
                 CourseOrderCard(
                     order = order,
                     actionBusy = actionOrderId == order.orderId,
-                    onClick = { onOpenCourse(order.courseId) },
                     onPay = { onPay(order) },
                     onCancel = { onCancel(order) }
                 )
@@ -219,7 +215,6 @@ private fun CourseOrdersTab(
 private fun CourseOrderCard(
     order: CourseOrder,
     actionBusy: Boolean,
-    onClick: () -> Unit,
     onPay: () -> Unit,
     onCancel: () -> Unit
 ) {
@@ -228,7 +223,7 @@ private fun CourseOrderCard(
         order.status.equals("CANCELLED", ignoreCase = true) -> TextHint
         else -> Primary
     }
-    AppCard(modifier = Modifier.clickable(onClick = onClick)) {
+    AppCard {
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
             Row {
                 Box(
