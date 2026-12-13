@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -37,6 +38,7 @@ import com.github.learningplatform.ui.common.NetImage
 import com.github.learningplatform.ui.common.formatCount
 import com.github.learningplatform.ui.nav.NavIcons
 import com.github.learningplatform.ui.theme.Divider
+import com.github.learningplatform.ui.theme.Primary
 import com.github.learningplatform.ui.theme.TextHint
 import com.github.learningplatform.ui.theme.TextPrimary
 import com.github.learningplatform.ui.theme.TextSecondary
@@ -139,8 +141,24 @@ fun ArticleFeedItem(
             horizontalArrangement = Arrangement.spacedBy(20.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            FeedMetric(NavIcons.FavoriteOutline, article.likeCount, "点赞")
-            FeedMetric(NavIcons.StarOutline, article.favoriteCount, "收藏")
+            // 已赞 / 已藏用实心图标 + 高亮色：列表接口不返回这两个状态，
+            // 由 ViewModel 用 /interaction/status 批量补进 ArticleDto
+            FeedMetric(
+                icon = NavIcons.FavoriteOutline,
+                count = article.likeCount,
+                label = "点赞",
+                active = article.isLiked,
+                activeIcon = NavIcons.Favorite,
+                activeColor = LikedColor
+            )
+            FeedMetric(
+                icon = NavIcons.StarOutline,
+                count = article.favoriteCount,
+                label = "收藏",
+                active = article.isFavorited,
+                activeIcon = NavIcons.Star,
+                activeColor = Primary
+            )
             FeedMetric(NavIcons.CommentOutline, article.commentCount, "评论")
             if (onReport != null) {
                 Spacer(Modifier.weight(1f))
@@ -187,25 +205,37 @@ fun ArticleFeedItem(
     }
 }
 
-/** 计数位：空心图标 + 数字，轻到不抢标题，但一眼能扫到互动量 */
+/** 计数位：默认空心图标 + 数字，轻到不抢标题，但一眼能扫到互动量；
+ *  已赞/已藏时换成实心图标并着色，和详情页的底部操作栏保持同一套语义。 */
 @Composable
-private fun FeedMetric(icon: ImageVector, count: Int, label: String) {
+private fun FeedMetric(
+    icon: ImageVector,
+    count: Int,
+    label: String,
+    active: Boolean = false,
+    activeIcon: ImageVector = icon,
+    activeColor: Color = TextHint
+) {
+    val tint = if (active) activeColor else TextHint
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = TextHint,
+            imageVector = if (active) activeIcon else icon,
+            contentDescription = if (active) "已$label" else label,
+            tint = tint,
             modifier = Modifier.size(20.dp)
         )
         Spacer(Modifier.width(4.dp))
         Text(
             text = formatCount(count),
             fontSize = 12.sp,
-            color = TextHint,
+            color = tint,
             maxLines = 1
         )
     }
 }
+
+/** 已点赞的爱心：与文章详情、课程详情的高亮红一致 */
+private val LikedColor = Color(0xFFFF4D6A)
 
 private val publishDateRegex = Regex("""(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})""")
 

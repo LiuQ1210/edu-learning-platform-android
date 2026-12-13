@@ -47,6 +47,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.github.learningplatform.data.remote.dto.ArticleDto
 import com.github.learningplatform.domain.model.ReportTarget
 import com.github.learningplatform.ui.common.BackTopBar
@@ -335,6 +336,16 @@ fun TagArticlesScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var reportTarget by remember { mutableStateOf<ReportTarget?>(null) }
     LaunchedEffect(tagId) { viewModel.load(tagId) }
+
+    // 从文章详情返回时补一次「已赞 / 已藏」：用户可能在详情里点了赞/收藏，
+    // 本页卡片要和社区流一样跟着亮起来；repeatOnLifecycle 保证返回时
+    // 即使页面已经处于 RESUMED 也会执行（详见 CommunityScreen 的说明）
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            viewModel.refreshInteractionStates()
+        }
+    }
 
     Column(
         modifier = Modifier

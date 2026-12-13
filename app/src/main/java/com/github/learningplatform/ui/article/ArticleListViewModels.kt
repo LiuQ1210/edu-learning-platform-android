@@ -4,6 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.learningplatform.data.remote.dto.ArticleDto
 import com.github.learningplatform.data.repository.ArticleRepository
+import com.github.learningplatform.data.repository.InteractionRepository
+import com.github.learningplatform.ui.community.ArticleFeedInteractionSync
+import com.github.learningplatform.ui.community.mergeActiveStates
 import com.github.learningplatform.ui.readableMessage
 import com.github.learningplatform.ui.isStaleRequest
 import com.github.learningplatform.ui.PagedUiState
@@ -152,7 +155,8 @@ data class TagArticlesUiState(
  */
 @HiltViewModel
 class TagArticlesViewModel @Inject constructor(
-    private val articleRepository: ArticleRepository
+    private val articleRepository: ArticleRepository,
+    interactionRepository: InteractionRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TagArticlesUiState())
@@ -160,6 +164,11 @@ class TagArticlesViewModel @Inject constructor(
 
     private var tagId: Long = 0L
     private var loaded = false
+
+    /** 话题页与社区流共用卡片：列表接口不返回已赞/已藏，这里批量补 */
+    private val feedInteraction = ArticleFeedInteractionSync(interactionRepository)
+
+    private var syncingStates = false
 
     fun load(id: Long, force: Boolean = false) {
         if (!force && loaded && id == tagId) return
@@ -188,11 +197,44 @@ class TagArticlesViewModel @Inject constructor(
         loadPage(reset = false)
     }
 
+    /** 页面回到前台时调用：用户可能刚在文章详情里点过赞 / 收藏 */
+    fun refreshInteractionStates() {
+        val state = _uiState.value
+        if (state.articles.isEmpty() || state.isLoading || syncingStates) return
+        val generation = state.generation
+        viewModelScope.launch { syncInteractionStates(adjustCounts = true, generation = generation) }
+    }
+
+    private suspend fun syncInteractionStates(adjustCounts: Boolean, generation: Int) {
+        syncingStates = true
+        try {
+            val current = _uiState.value
+            if (current.articles.isEmpty()) return
+            // 允许修正计数的 id 要在查询前取：本次查到的文章还没有「服务端确认过的旧布尔」
+            val adjustable = feedInteraction.countAdjustableIds(adjustCounts)
+            val states = feedInteraction.query(current.articles) ?: return
+            if (_uiState.value.isStaleRequest(generation)) return
+            // 查询期间可能刚翻页：合并到最新那份列表上，别把新加的一页覆盖掉
+            val latest = _uiState.value
+            _uiState.value = latest.copy(
+                articles = latest.articles.mergeActiveStates(
+                    likedIds = states.likedIds,
+                    favoritedIds = states.favoritedIds,
+                    countAdjustableIds = adjustable
+                )
+            )
+        } finally {
+            syncingStates = false
+        }
+    }
+
     private fun loadPage(reset: Boolean) {
         val snapshot = _uiState.value
         val nextPage = if (reset) 1 else snapshot.pageNum + 1
         // reset 时开启新一轮；飞行中的旧请求返回后因代次不匹配而被丢弃
         val generation = if (reset) snapshot.generation + 1 else snapshot.generation
+
+        if (reset) feedInteraction.reset()
 
         viewModelScope.launch {
             _uiState.value = snapshot.copy(
@@ -217,6 +259,8 @@ class TagArticlesViewModel @Inject constructor(
                     pageNum = nextPage,
                     hasMore = accumulated.size < page.total
                 )
+                // 先出列表，再补「已赞 / 已藏」，避免多两路查询拖慢首屏
+                syncInteractionStates(adjustCounts = false, generation = generation)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {

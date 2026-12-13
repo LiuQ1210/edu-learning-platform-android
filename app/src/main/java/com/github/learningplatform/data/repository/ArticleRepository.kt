@@ -1,6 +1,7 @@
 package com.github.learningplatform.data.repository
 
 import com.github.learningplatform.core.network.ApiException
+import com.github.learningplatform.core.network.bool
 import com.github.learningplatform.core.network.int
 import com.github.learningplatform.core.network.listOf as jsonListOf
 import com.github.learningplatform.core.network.long
@@ -169,6 +170,10 @@ private fun JsonObject.toArticle(): ArticleDto = ArticleDto(
     likeCount = int("likeCount"),
     commentCount = int("commentCount"),
     favoriteCount = int("favoriteCount"),
+    // 列表接口目前大多不回这两个字段（缺省 false），社区流/话题页会再批量补一次；
+    // 后端哪天补上了就直接吃，省掉那次兜底查询的等待
+    isLiked = bool("isLiked"),
+    isFavorited = bool("isFavorited"),
     publishTime = str("createTime").ifBlank { str("publishTime") },
     isFeatured = int("isFeatured") == 1,
     // 后端 status 是字符串："0"已发布 "1"草稿 "2"已下架 "3"待审核（见 PostStatus）
