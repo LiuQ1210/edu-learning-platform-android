@@ -51,4 +51,12 @@ class AxingCourseGuardTest {
     fun `mentioned locked course ignores blank input`() {
         assertNull(mentionedLockedCourse("   ", listOf(locked)))
     }
+
+    @Test
+    fun `summary prompt names the selected course`() {
+        assertEquals(
+            "帮我总结《桌面美化》这门课的重点，列出核心知识点和学习建议。",
+            summaryPrompt(purchased)
+        )
+    }
 }

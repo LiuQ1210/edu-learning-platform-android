@@ -45,14 +45,19 @@ data class AxingMemoryUiState(
 data class AxingUiState(
     val messages: List<AxingMessage> = emptyList(),
     val input: String = "",
+    /**
+     * 输入内容是不是「课程摘要」自动准备的提示词。
+     *
+     * 为 true 时换课 / 重新点摘要胶囊可以直接覆盖；用户一旦手动改过输入（[setInput]）
+     * 就置 false，之后不再覆盖用户自己的文字。课程问答不会置 true。
+     */
+    val autoPrompt: Boolean = false,
     val capability: AxingCapability? = null,
     val course: AxingCourse? = null,
     /** 选中 / 提问付费未购买课程时的弹窗课程；null 表示不显示 */
     val lockedCoursePrompt: AxingCourse? = null,
     /** 待发送图片，最多 [MAX_CHAT_IMAGES] 张（后端同一上限） */
     val images: List<String> = emptyList(),
-    /** PPT 生成页数，后端 limit 1~20 */
-    val pptPages: Int = 6,
     val isThinking: Boolean = false,
     val thinkingLabel: String = "阿星正在整理回答…",
     val showCoursePicker: Boolean = false,
@@ -159,9 +164,11 @@ class AxingViewModel @Inject constructor(
             next = next.copy(
                 course = AxingCourse(courseId, courseTitle.ifBlank { "当前课程" }),
                 capability = AxingCapability.QA
-            )
+            ).clearAutoPrompt()
         }
         if (next != _state.value) _state.value = next
+        // 课程列表提前拉一份：没有课程上下文时，也要靠它判断输入里有没有点名付费未购课
+        if (_state.value.courses.isEmpty()) loadCourses()
         // 首页入口（没有课程上下文）恢复最近会话；从课程详情进入保持新对话
         if (courseId <= 0) {
             resumeLatestSession()
@@ -197,8 +204,28 @@ class AxingViewModel @Inject constructor(
     }
 
     fun setInput(value: String) {
-        update { it.copy(input = value) }
+        // 用户手动编辑后，自动提示词不再覆盖他的文字
+        update { it.copy(input = value, autoPrompt = false) }
     }
+
+    /**
+     * 课程摘要的提示词准备：选中课程后把 [summaryPrompt] 写进输入框，发送按钮直接可用。
+     *
+     * - 只在能力是课程摘要、且输入框为空 / 仍是上一次自动提示词时覆盖；
+     * - 用户已经自己输入过内容（[autoPrompt] 为 false 且非空）就保持原样；
+     * - 课程问答不调用这里，仍然要求用户自己输入问题。
+     */
+    private fun AxingUiState.withSummaryPrompt(course: AxingCourse?): AxingUiState {
+        if (capability != AxingCapability.SUMMARY || course == null) return this
+        if (input.isNotBlank() && !autoPrompt) return this
+        val prompt = summaryPrompt(course)
+        if (input == prompt && autoPrompt) return this
+        return copy(input = prompt, autoPrompt = true)
+    }
+
+    /** 清掉课程摘要的自动提示词（切换能力 / 取消选择 / 发送后），用户的文字不动 */
+    private fun AxingUiState.clearAutoPrompt(): AxingUiState =
+        if (autoPrompt) copy(input = "", autoPrompt = false) else this
 
     /**
      * 选择能力。课程摘要 / 课程问答 / 生成 PPT / 视频总结依赖课程上下文：
@@ -216,7 +243,10 @@ class AxingViewModel @Inject constructor(
         val current = _state.value.capability
         when {
             current != capability -> {
-                update { it.copy(capability = capability) }
+                update {
+                    // 从课程摘要切到别的能力：自动提示词不再适用，清掉，避免被当成新问题发出去
+                    it.copy(capability = capability).clearAutoPrompt()
+                }
                 if (capability.needsCourse && !capability.needsVideo) ensureDefaultCourse()
             }
             capability == AxingCapability.VIDEO -> openCoursePicker(AxingPickerMode.VIDEO)
@@ -226,13 +256,15 @@ class AxingViewModel @Inject constructor(
     }
 
     fun clearCapability() {
-        update { it.copy(capability = null) }
+        update { it.copy(capability = null).clearAutoPrompt() }
     }
 
     fun useSuggestion(suggestion: AxingSuggestion) {
         // 社区模式没有课程建议；空态本身也不会展示课程建议，这里做防御
         if (_state.value.sessionScene == "community") return
-        update { it.copy(input = suggestion.text, capability = suggestion.capability) }
+        update {
+            it.copy(input = suggestion.text, autoPrompt = false, capability = suggestion.capability)
+        }
         when {
             // 视频总结必须落到具体视频：直接打开「课程 → 视频」弹层
             suggestion.capability.needsVideo -> openCoursePicker(AxingPickerMode.VIDEO)
@@ -413,10 +445,17 @@ class AxingViewModel @Inject constructor(
      */
     private fun ensureDefaultCourse() {
         val current = _state.value
-        if (current.course != null) return
+        if (current.course != null) {
+            // 课程摘要：课程已就位时把预置提示词补进输入框
+            update { it.withSummaryPrompt(it.course) }
+            return
+        }
         if (current.courses.isNotEmpty()) {
             // 跳过付费未购课：默认课程必须能直接提问
-            update { it.copy(course = defaultSelectableCourse(it.courses)) }
+            update {
+                val course = defaultSelectableCourse(it.courses)
+                it.copy(course = course).withSummaryPrompt(course)
+            }
         } else if (!current.coursesLoading) {
             loadCourses()
         }
@@ -447,9 +486,10 @@ class AxingViewModel @Inject constructor(
                     } else {
                         (it.courses + mapped).distinctBy { course -> course.id }
                     }
-                    // 还没选过课程时（例如刚点中课程摘要），默认选中第一门可提问的课；
-                    // 从课程页进来或用户手动选过的课程不覆盖。
-                    val defaultCourse = if (page <= 1 && it.course == null) {
+                    // 只有用户已经点了课程类胶囊时才补默认课；单纯预拉列表不能替用户选课，
+                    // 否则「没基于课程提问」的自由问答会被悄悄绑到第一门课上。
+                    val wantsCourse = it.capability?.needsCourse == true
+                    val defaultCourse = if (page <= 1 && it.course == null && wantsCourse) {
                         defaultSelectableCourse(merged)
                     } else {
                         null
@@ -460,7 +500,7 @@ class AxingViewModel @Inject constructor(
                         coursesTotal = result.total.toInt(),
                         coursesPage = page,
                         course = defaultCourse ?: it.course
-                    )
+                    ).withSummaryPrompt(defaultCourse ?: it.course)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -523,7 +563,7 @@ class AxingViewModel @Inject constructor(
                 videoId = if (keepVideo) it.videoId else 0,
                 videoTitle = if (keepVideo) it.videoTitle else "",
                 videoCourseId = if (keepVideo) it.videoCourseId else 0
-            )
+            ).withSummaryPrompt(course)
         }
     }
 
@@ -536,10 +576,11 @@ class AxingViewModel @Inject constructor(
      * 课程类能力发送前的硬校验。
      *
      * - 视频总结：必须已选具体视频；否则直接打开「课程 → 视频」弹层。
-     * - 其余课程类能力：必须有课程上下文且未锁定。
+     * - 其余课程类能力（课程摘要 / 课程问答 / 生成 PPT）：必须有课程上下文且未锁定。
      *
-     * 这样每次请求都会带未锁定课程的 courseId；视频总结还会带 videoId，
-     * 普通用户没法不选课、直接输入课程名去问未购买的课程。
+     * 自由问答（[AxingCapability.GENERAL]）不依赖课程，直接跳过这里；它不带
+     * `courseId`，没选课也不会问进某门课的知识库。点名未购课的拦截在 send() 里
+     * 用 [mentionedLockedCourse] 单独做。
      */
     private fun ensureUnlockedCourse(capability: AxingCapability): Boolean {
         if (!capability.needsCourse) return true
@@ -573,7 +614,8 @@ class AxingViewModel @Inject constructor(
             notify("最多支持 $MAX_CHAT_IMAGES 张图片")
             return
         }
-        update { it.copy(images = it.images + uri) }
+        // 改为带图提问时不再保留课程摘要的自动提示词，避免把摘要问题一起发出去
+        update { it.copy(images = it.images + uri).clearAutoPrompt() }
     }
 
     fun removeImage(uri: String) {
@@ -582,11 +624,6 @@ class AxingViewModel @Inject constructor(
 
     fun clearImage() {
         update { it.copy(images = emptyList()) }
-    }
-
-    /** PPT 页数：后端 `/ppt/generate` 只接受 1~20，超界直接钳住 */
-    fun setPptPages(pages: Int) {
-        update { it.copy(pptPages = pages.coerceIn(1, 20)) }
     }
 
     // ------------------------------------------------------------ 历史会话
@@ -692,6 +729,7 @@ class AxingViewModel @Inject constructor(
             it.copy(
                 messages = emptyList(),
                 input = "",
+                autoPrompt = false,
                 images = emptyList(),
                 capability = null,
                 showDrawer = false,
@@ -863,6 +901,7 @@ class AxingViewModel @Inject constructor(
             it.copy(
                 messages = emptyList(),
                 input = "",
+                autoPrompt = false,
                 capability = null,
                 images = emptyList(),
                 isThinking = false,
@@ -1040,6 +1079,7 @@ class AxingViewModel @Inject constructor(
                 it.copy(
                     messages = it.messages + AxingMessage.User(question),
                     input = "",
+                    autoPrompt = false,
                     images = emptyList(),
                     capability = null,
                     isThinking = true,
@@ -1057,23 +1097,44 @@ class AxingViewModel @Inject constructor(
         val text = typed.ifBlank {
             when {
                 images.isNotEmpty() -> if (images.size > 1) "请描述这几张图片的内容" else "请描述这张图片的内容"
+                // 课程摘要即使输入框被清空也补一句带课程名的摘要提示词
+                current.capability == AxingCapability.SUMMARY && current.course != null ->
+                    summaryPrompt(current.course)
                 current.capability != null -> "帮我${current.capability.label}"
                 else -> return
             }
         }
-        val capability = current.capability ?: inferCapability(text)
-        if (!ensureUnlockedCourse(capability)) return
-        // 已选课程可提问，但输入里提到另一门付费未购课时仍然拦截
-        if (capability.needsCourse) {
-            mentionedLockedCourse(text, current.courses)?.let { locked ->
-                update { it.copy(lockedCoursePrompt = locked) }
-                return
+        // 带图提问一律按课程问答处理：图片本身就是问题主体，后端 /chat 没有课程也能识别。
+        // 这里不能再走「课程 / 视频」的能力推断与选课拦截，否则首页上传图片会被选课弹层挡住、
+        // 或者因为输入里带「视频」「总结」被路由到视频总结/PPT，看起来就是「图片发不出去、识别不了」。
+        val hasImages = images.isNotEmpty()
+        // 没有课程上下文时，没点胶囊的自由输入交给模型判断要做什么（GENERAL，请求不带 courseId）
+        val capability = if (hasImages) {
+            AxingCapability.QA
+        } else {
+            current.capability ?: inferCapability(text, hasCourse = current.course != null)
+        }
+        if (!hasImages) {
+            if (!ensureUnlockedCourse(capability)) return
+            // 不管有没有选课，输入里点名了付费未购课都要拦：自由问答也不能绕过去问未购买课程。
+            // 课程摘要自动预置（或输入为空时补上）的提示词只含当前课程名，不用再反查，
+            // 避免两门课名称互相包含时误弹购买弹窗。
+            val autoSummary = capability == AxingCapability.SUMMARY && current.course != null &&
+                (current.autoPrompt || typed.isBlank())
+            if (!autoSummary) {
+                mentionedLockedCourse(text, current.courses)?.let { locked ->
+                    update { it.copy(lockedCoursePrompt = locked) }
+                    return
+                }
             }
+            // 课程列表还没拉到时补一次，下次提问就能命中上面的拦截
+            if (current.courses.isEmpty() && !current.coursesLoading) loadCourses()
         }
         update {
             it.copy(
                 messages = it.messages + AxingMessage.User(text, images),
                 input = "",
+                autoPrompt = false,
                 images = emptyList(),
                 capability = null,
                 isThinking = true,
@@ -1091,17 +1152,31 @@ class AxingViewModel @Inject constructor(
         val lastUser = current.messages.lastOrNull { it is AxingMessage.User } as? AxingMessage.User
             ?: return
         val community = current.sessionScene == "community"
-        val capability = if (community) {
-            AxingCapability.COMMUNITY
-        } else {
-            (current.messages.lastOrNull { it is AxingMessage.Assistant }
-                as? AxingMessage.Assistant)?.answer?.capability ?: inferCapability(lastUser.text)
+        // 带图提问和发送时保持同一套规则：按课程问答重发，不要求课程/视频上下文
+        val hasImages = lastUser.images.isNotEmpty()
+        val capability = when {
+            community -> AxingCapability.COMMUNITY
+            hasImages -> AxingCapability.QA
+            else -> {
+                val previous = (current.messages.lastOrNull { it is AxingMessage.Assistant }
+                    as? AxingMessage.Assistant)?.answer?.capability
+                // 历史里的课程问答在没有课程上下文时同样按自由问答重发，
+                // 否则「重新生成」会被选课弹层挡住
+                if (previous != null && (!previous.needsCourse || current.course != null)) {
+                    previous
+                } else {
+                    inferCapability(lastUser.text, hasCourse = current.course != null)
+                }
+            }
         }
-        if (!community && !ensureUnlockedCourse(capability)) return
+        if (!community && !hasImages && !ensureUnlockedCourse(capability)) return
         // 社区会话的首条消息带着「我正在看社区帖子《…》。」前缀，重问时去掉前缀再提交
         val question = if (community) stripCommunityPrefix(lastUser.text) else lastUser.text
-        // 重新生成同样要拦住未购课程内容，不能靠重试绕过选课限制
-        if (!community && capability.needsCourse) {
+        // 重新生成同样要拦住未购课程内容，不能靠重试绕过选课限制。
+        // 课程摘要的自动提示词只含当前课程名，跳过反查，避免课程名互相包含时误弹购买。
+        val autoSummary = capability == AxingCapability.SUMMARY &&
+            lastUser.text == current.course?.let { summaryPrompt(it) }
+        if (!community && !hasImages && !autoSummary) {
             mentionedLockedCourse(question, current.courses)?.let { locked ->
                 update { it.copy(lockedCoursePrompt = locked) }
                 return
@@ -1129,11 +1204,17 @@ class AxingViewModel @Inject constructor(
             return
         }
         val course = _state.value.course
-        if (course?.locked == true) {
+        if (course == null) {
+            // 自由问答没有课程上下文：先选一门课，免得生成一份不挂课程的 PPT
+            notify("请先选择课程后再生成 PPT")
+            openCoursePicker(AxingPickerMode.COURSE)
+            return
+        }
+        if (course.locked) {
             notify("《${course.title}》还未购买，购买后才能生成 PPT")
             return
         }
-        val text = course?.let { "《${it.title}》课程汇报" } ?: "课程学习总结"
+        val text = "《${course.title}》课程汇报"
         update {
             it.copy(
                 messages = it.messages + AxingMessage.User("把课程内容做成一份 PPT"),
@@ -1194,7 +1275,8 @@ class AxingViewModel @Inject constructor(
                 AxingCapability.PPT -> answerPpt(typed.ifBlank { text })
                 AxingCapability.STUDY -> answerStudy()
                 AxingCapability.COMMUNITY -> answerCommunity(text)
-                AxingCapability.SUMMARY, AxingCapability.QA -> answerChat(text, capability, emptyList())
+                AxingCapability.SUMMARY, AxingCapability.QA, AxingCapability.GENERAL ->
+                    answerChat(text, capability, emptyList())
             }
         }
     }
@@ -1234,7 +1316,8 @@ class AxingViewModel @Inject constructor(
         AxingCapability.PPT -> "正在生成幻灯片…"
         AxingCapability.STUDY -> "正在统计学习数据…"
         AxingCapability.COMMUNITY -> "阿星正在检索社区帖子…"
-        AxingCapability.SUMMARY, AxingCapability.QA -> "阿星正在整理回答…"
+        AxingCapability.SUMMARY, AxingCapability.QA, AxingCapability.GENERAL ->
+            "阿星正在整理回答…"
     }
 
     // ------------------------------------------------------------ 各能力实现
@@ -1422,33 +1505,17 @@ class AxingViewModel @Inject constructor(
         } else {
             "《$title》视频总结"
         }
-        val blocks = buildList {
-            add(AxingBlock.Paragraph(summary.summary.ifBlank { "这一节还没有可用的转写内容。" }))
-            if (summary.subtitleUrl.isNotBlank()) {
-                add(
-                    AxingBlock.SubtitleCard(
-                        AxingSubtitle(
-                            title = "$title 字幕",
-                            srtUrl = summary.subtitleUrl,
-                            vttUrl = summary.subtitleVttUrl,
-                            format = summary.subtitleFormat.ifBlank { "srt" },
-                            segments = summary.subtitleSegments
-                        )
-                    )
-                )
-            }
-        }
         pushAnswer(
             AxingAnswer(
                 capability = AxingCapability.VIDEO,
                 course = _state.value.course,
                 heading = heading,
-                blocks = blocks,
-                caption = if (summary.fallback) {
-                    "没有可用的字幕，以上内容基于课程信息生成。"
-                } else {
-                    "由视频转写内容生成${if (summary.subtitleUrl.isNotBlank()) "，字幕可直接下载" else ""}。"
-                }
+                // 只保留总结正文：不再附视频字幕卡片和「由视频转写内容生成…」小字
+                blocks = listOf(
+                    AxingBlock.Paragraph(summary.summary.ifBlank { "这一节还没有可用的转写内容。" })
+                ),
+                // 兜底内容不是转写来的，这句提示要留着
+                caption = if (summary.fallback) "没有可用的字幕，以上内容基于课程信息生成。" else null
             )
         )
     }
@@ -1473,8 +1540,7 @@ class AxingViewModel @Inject constructor(
         val start = agentRepository.startPpt(
             topic = title,
             videoId = _state.value.videoId.takeIf { it > 0 },
-            sessionId = continuationId("ppt", "chat"),
-            pages = _state.value.pptPages
+            sessionId = continuationId("ppt", "chat")
         )
         update {
             it.copy(
@@ -1583,20 +1649,8 @@ class AxingViewModel @Inject constructor(
                 AgentTaskDto.TYPE_VIDEO_SUMMARY -> {
                     val summary = AgentRepository.parseVideoSummary(task.outputJson)
                     if (summary != null) {
+                        // 视频总结只展示正文，历史消息里也不再补字幕卡片
                         add(AxingBlock.Paragraph(summary.summary))
-                        if (summary.subtitleUrl.isNotBlank()) {
-                            add(
-                                AxingBlock.SubtitleCard(
-                                    AxingSubtitle(
-                                        title = summary.videoTitle.ifBlank { "视频" } + " 字幕",
-                                        srtUrl = summary.subtitleUrl,
-                                        vttUrl = summary.subtitleVttUrl,
-                                        format = summary.subtitleFormat.ifBlank { "srt" },
-                                        segments = summary.subtitleSegments
-                                    )
-                                )
-                            )
-                        }
                     } else {
                         add(taskCardBlock(title, task, "结果解析失败"))
                     }
@@ -1676,10 +1730,18 @@ class AxingViewModel @Inject constructor(
         // 历史 / 重试时可能已经是远端地址，直接复用
         if (localUri.startsWith("http://") || localUri.startsWith("https://")) return localUri
         val file = fileRepository.uriToCacheFile(Uri.parse(localUri))
-        return try {
-            agentRepository.uploadChatImage(file)
-        } finally {
+        // 服务端只收 ≤5MB 的 JPEG/PNG/GIF/WebP，相机原图要摆正并转 JPEG 后再传
+        val prepared = try {
+            fileRepository.prepareChatImage(file)
+        } catch (e: Throwable) {
             runCatching { file.delete() }
+            throw e
+        }
+        return try {
+            agentRepository.uploadChatImage(prepared)
+        } finally {
+            runCatching { prepared.delete() }
+            if (prepared != file) runCatching { file.delete() }
         }
     }
 

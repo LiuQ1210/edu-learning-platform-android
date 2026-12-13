@@ -262,7 +262,6 @@ fun AxingAssistantScreen(
                 hasVideo = state.videoId > 0,
                 videoTitle = state.videoTitle,
                 images = state.images,
-                pptPages = state.pptPages,
                 communityMode = communityMode,
                 postTitle = state.communityPostTitle,
                 onInputChange = viewModel::setInput,
@@ -274,7 +273,6 @@ fun AxingAssistantScreen(
                     )
                 },
                 onRemoveImage = viewModel::removeImage,
-                onPptPages = viewModel::setPptPages,
                 onSend = viewModel::send
             )
         }
@@ -687,7 +685,12 @@ private fun AnswerSection(
 private fun AnswerMeta(answer: AxingAnswer, onOpenCoursePicker: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
-            text = "按「${answer.capability.label}」回答",
+            // 自由问答没有课程上下文，直接说明，免得用户以为回答引用了某门课
+            text = if (answer.capability == AxingCapability.GENERAL) {
+                "自由回答 · 未关联课程"
+            } else {
+                "按「${answer.capability.label}」回答"
+            },
             fontSize = 13.sp,
             color = TextHint
         )
@@ -1210,7 +1213,6 @@ private fun AxingInputBar(
     hasVideo: Boolean,
     videoTitle: String,
     images: List<String>,
-    pptPages: Int,
     /** 社区模式：只允许文字、只问当前帖子，隐藏课程胶囊 / 图片 / 选课 */
     communityMode: Boolean = false,
     postTitle: String = "",
@@ -1219,15 +1221,15 @@ private fun AxingInputBar(
     onClearCapability: () -> Unit,
     onPickImage: () -> Unit,
     onRemoveImage: (String) -> Unit,
-    onPptPages: (Int) -> Unit,
     onSend: () -> Unit
 ) {
-    // 没点胶囊时按输入内容推断能力，和 send() 用同一套规则，
-    // 这样锁定课程下输入「总结…」时也能提前提示并禁用发送。
+    // 没点胶囊时按输入内容推断能力，和 send() 用同一套规则：
+    // 没有课程上下文时推断结果会降级成自由问答，发送按钮不会被选课拦住。
     val effectiveCapability = if (communityMode) {
         null
     } else {
-        capability ?: input.takeIf { it.isNotBlank() }?.let { inferCapability(it) }
+        capability ?: input.takeIf { it.isNotBlank() }
+            ?.let { inferCapability(it, hasCourse = course != null) }
     }
     val videoBlocked = !communityMode && effectiveCapability?.needsVideo == true && !hasVideo
     val courseBlocked = !communityMode && effectiveCapability?.needsCourse == true &&
@@ -1241,18 +1243,22 @@ private fun AxingInputBar(
         // 锁定 / 未选课程时直接说明原因，避免用户以为还能问
         courseBlocked && course != null -> "《${course.title}》还未购买，购买后才能提问"
         courseBlocked -> "请先选择课程…"
+        // 没有课程上下文：输入原样交给阿星判断，不必先选课
+        course == null -> "直接输入问题，阿星帮你分析…"
         effectiveCapability?.needsVideo == true && hasVideo ->
             videoTitle.takeIf { it.isNotBlank() }
                 ?.let { "总结《$it》…" }
                 ?: "已选择视频，可直接总结…"
+        // 课程摘要：选中课程后输入框已自动填好提示词，清空也能直接发送
+        capability == AxingCapability.SUMMARY ->
+            "直接发送即可总结《${course.title}》，也可以补充要求"
         // 课程类能力：输入框直接提示当前课程，和胶囊选中态对应
-        course != null && (capability == null || capability.needsCourse) ->
-            "就《${course.title}》提问…"
-        capability != null -> "可以补充要求，也可以直接发送"
-        else -> "问课程、做 PPT..."
+        capability == null || capability.needsCourse -> "就《${course.title}》提问…"
+        else -> "可以补充要求，也可以直接发送"
     }
-    // 课程问答 / 摘要必须先输入问题；视频总结、生成 PPT 等可以只选能力直接发。
-    // 课程被锁 / 没选课程 / 视频总结没选视频时，发送统一置灰。
+    // 课程问答必须先输入问题；课程摘要、视频总结、生成 PPT 选好课程 / 视频后可以只选能力直接发
+    // （课程摘要还会把提示词预置到输入框）。课程类能力被锁 / 没选课程 / 视频总结没选视频时
+    // 发送置灰；自由问答（没选课程直接打字）只要有输入就能发。
     val canSend = if (communityMode) {
         input.isNotBlank()
     } else {
@@ -1285,24 +1291,7 @@ private fun AxingInputBar(
                     )
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
-                // 选到「PPT」能力时才出现页数选择，避免平时占地方
-                if (!communityMode && capability == AxingCapability.PPT) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(bottom = 8.dp)
-                    ) {
-                        Text("PPT 页数", fontSize = 11.sp, color = TextHint)
-                        Spacer(Modifier.width(8.dp))
-                        listOf(6, 10, 15).forEach { pages ->
-                            PptPageChip(
-                                pages = pages,
-                                selected = pptPages == pages,
-                                onClick = { onPptPages(pages) }
-                            )
-                            Spacer(Modifier.width(6.dp))
-                        }
-                    }
-                }
+                // PPT 固定 6 页（后端 pages 也只会出 6 页），输入栏不给页数选项
                 if (!communityMode && images.isNotEmpty()) {
                     Row(
                         modifier = Modifier.padding(bottom = 8.dp),
@@ -1420,25 +1409,6 @@ private fun AxingInputBar(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun PptPageChip(pages: Int, selected: Boolean, onClick: () -> Unit) {
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = if (selected) Primary else MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, if (selected) Primary else Divider),
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .clickable(onClick = onClick)
-    ) {
-        Text(
-            text = "$pages 页",
-            fontSize = 11.sp,
-            color = if (selected) Color.White else TextSecondary,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-        )
     }
 }
 

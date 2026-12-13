@@ -19,10 +19,15 @@ enum class AxingCapability(
     val needsCourse: Boolean = false,
     /** 还需要具体视频：视频总结先选课程，再选该课程的视频 */
     val needsVideo: Boolean = false,
-    /** 必须先输入问题（课程问答/摘要）；视频总结、生成 PPT 可以只选能力直接发 */
+    /**
+     * 必须先输入问题（课程问答）；视频总结、生成 PPT、课程摘要可以只选能力直接发。
+     *
+     * 课程摘要选中课程后会由 [AxingViewModel] 把 [summaryPrompt] 写进输入框，
+     * 用户不改也能直接发送；课程问答不走这套预置提示词，必须自己输入问题。
+     */
     val needsQuestion: Boolean = false
 ) {
-    SUMMARY("课程摘要", needsCourse = true, needsQuestion = true),
+    SUMMARY("课程摘要", needsCourse = true),
     QA("课程问答", needsCourse = true, needsQuestion = true),
     VIDEO("视频总结", needsCourse = true, needsVideo = true),
     PPT("生成 PPT", needsCourse = true),
@@ -35,7 +40,16 @@ enum class AxingCapability(
      * 也不会被 [inferCapability] 猜出来；只有 [AxingUiState.sessionScene] 为
      * `community` 时才会被显式使用。
      */
-    COMMUNITY("社区问答", needsQuestion = true)
+    COMMUNITY("社区问答", needsQuestion = true),
+
+    /**
+     * 自由问答：没选课程、也没有点课程胶囊时，把输入原样交给模型判断要做什么。
+     *
+     * [needsCourse] 为 false，请求不带 `courseId`（[AxingViewModel] 里按
+     * `course?.id` 传空），所以不需要选课就能发；后端只按问题本身回答，
+     * 不会去检索某门课的内容。它不出现在课程能力胶囊里，也不允许手动选中。
+     */
+    GENERAL("自由问答", needsQuestion = true)
 }
 
 /** 选课弹层的两种模式：普通选课 / 视频总结的「课程 → 视频」两级选择 */
@@ -260,13 +274,23 @@ internal fun htmlToPlainText(html: String): String =
         .replace(Regex("\\n{3,}"), "\n\n")
         .trim()
 
-/** 没选能力时按关键词猜一个，猜不到就走课程问答。执行任务 / 数据查询 / 视频字幕已下线，不再推断。 */
-fun inferCapability(text: String): AxingCapability = when {
-    text.contains("PPT", ignoreCase = true) || text.contains("幻灯片") -> AxingCapability.PPT
-    text.contains("视频") -> AxingCapability.VIDEO
-    text.contains("多久") || text.contains("7 天") || text.contains("学了") -> AxingCapability.STUDY
-    text.contains("总结") || text.contains("重点") -> AxingCapability.SUMMARY
-    else -> AxingCapability.QA
+/**
+ * 没选能力时按关键词猜一个，猜不到就走课程问答。执行任务 / 数据查询 / 视频字幕已下线，不再推断。
+ *
+ * [hasCourse] 表示当前有没有课程上下文（选过课 / 从课程页进入）。没有课程时，
+ * 猜出来需要课程的能力（摘要 / 视频总结 / PPT / 课程问答）一律降级成
+ * [AxingCapability.GENERAL]：用户只是直接打字问一句，不该被选课弹层挡住，
+ * 交给模型自己判断要做什么；[AxingCapability.STUDY] 不依赖课程，保持原样。
+ */
+fun inferCapability(text: String, hasCourse: Boolean = true): AxingCapability {
+    val inferred = when {
+        text.contains("PPT", ignoreCase = true) || text.contains("幻灯片") -> AxingCapability.PPT
+        text.contains("视频") -> AxingCapability.VIDEO
+        text.contains("多久") || text.contains("7 天") || text.contains("学了") -> AxingCapability.STUDY
+        text.contains("总结") || text.contains("重点") -> AxingCapability.SUMMARY
+        else -> AxingCapability.QA
+    }
+    return if (!hasCourse && inferred.needsCourse) AxingCapability.GENERAL else inferred
 }
 
 /**
@@ -278,6 +302,16 @@ fun inferCapability(text: String): AxingCapability = when {
  */
 internal fun defaultSelectableCourse(courses: List<AxingCourse>): AxingCourse? =
     courses.firstOrNull { !it.locked }
+
+/**
+ * 课程摘要的预置提示词。
+ *
+ * 用户在输入栏点「课程摘要」并选中 / 切换课程后，把这句写进输入框：发送按钮直接可用，
+ * 用户不改也能发；想补充要求时可以继续编辑。课程问答（[AxingCapability.QA]）不使用它，
+ * 仍然要求用户自己输入问题。
+ */
+internal fun summaryPrompt(course: AxingCourse): String =
+    "帮我总结《${course.title}》这门课的重点，列出核心知识点和学习建议。"
 
 /**
  * 从用户输入里找出被提到的「付费且未购买」课程。
@@ -307,4 +341,5 @@ fun capabilityIcon(capability: AxingCapability): Pair<ImageVector, Color> = when
     AxingCapability.PPT -> AxingIcons.Slideshow to Color(0xFF2E9FD4)
     AxingCapability.STUDY -> AxingIcons.DataStack to Color(0xFF22A9B8)
     AxingCapability.COMMUNITY -> AxingIcons.PostAsk to Primary
+    AxingCapability.GENERAL -> AxingIcons.PostAsk to Primary
 }
