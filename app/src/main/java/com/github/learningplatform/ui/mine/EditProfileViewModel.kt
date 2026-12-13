@@ -7,6 +7,7 @@ import com.github.learningplatform.data.local.UserPreferences
 import com.github.learningplatform.data.remote.dto.UpdateProfileRequest
 import com.github.learningplatform.data.remote.dto.UploadScene
 import com.github.learningplatform.data.repository.FileRepository
+import com.github.learningplatform.data.repository.UserAvatarRepository
 import com.github.learningplatform.data.repository.UserRepository
 import com.github.learningplatform.ui.readableMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -34,7 +35,8 @@ data class EditProfileUiState(
 class EditProfileViewModel @Inject constructor(
     private val userRepository: UserRepository,
     private val fileRepository: FileRepository,
-    private val userPreferences: UserPreferences
+    private val userPreferences: UserPreferences,
+    private val userAvatarRepository: UserAvatarRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(EditProfileUiState())
@@ -131,6 +133,10 @@ class EditProfileViewModel @Inject constructor(
                         nickname = state.nickname
                     )
                 }
+                // 评论区头像走 UserAvatarRepository 缓存，换头像后要让它失效
+                userAvatarRepository.invalidate(
+                    userPreferences.currentUserId().toLongOrNull() ?: 0L
+                )
                 _uiState.value = _uiState.value.copy(
                     saving = false,
                     saved = true,

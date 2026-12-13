@@ -259,6 +259,8 @@ fun SearchScreen(
                 onClearHistory = viewModel::clearHistory,
                 onOpenHotItem = { item ->
                     if (item.id > 0L) {
+                        // 点热门项也算一次搜索：先写历史，再跳详情
+                        viewModel.onHotItemOpened(item.title)
                         if (item.isArticle) onOpenArticle(item.id) else onOpenCourse(item.id)
                     }
                 }

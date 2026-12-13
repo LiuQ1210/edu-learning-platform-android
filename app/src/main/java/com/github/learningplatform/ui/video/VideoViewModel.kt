@@ -456,12 +456,15 @@ class VideoViewModel @Inject constructor(
                     targetId = courseId,
                     cursor = if (reset) null else _uiState.value.commentsCursor
                 )
+                val merged = if (reset) page.list else _uiState.value.comments + page.list
                 _uiState.value = _uiState.value.copy(
                     commentsLoading = false,
-                    comments = if (reset) page.list else _uiState.value.comments + page.list,
+                    comments = merged,
                     commentsCursor = page.nextCursor,
                     commentsHasMore = page.hasMore
                 )
+                // 评论接口不回头像：列表先出来，再后台补全作者头像
+                hydrateCommentAvatars(merged)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -470,6 +473,29 @@ class VideoViewModel @Inject constructor(
                     commentsError = e.readableMessage()
                 )
             }
+        }
+    }
+
+    /**
+     * 评论列表里的头像由后端公开资料接口补全（评论接口本身不带 avatar 字段）。
+     *
+     * 不用等头像请求完成再展示评论：先渲染列表（昵称首字母兜底），
+     * 拿到头像后按 commentId 合并回当前列表即可。
+     */
+    private fun hydrateCommentAvatars(comments: List<CommentDto>) {
+        if (comments.none { it.userAvatar.isBlank() && it.userId > 0 }) return
+        viewModelScope.launch {
+            val hydrated = interactionRepository.withUserAvatars(comments)
+            val avatars = hydrated
+                .filter { it.userAvatar.isNotBlank() }
+                .associate { it.commentId to it.userAvatar }
+            if (avatars.isEmpty()) return@launch
+            _uiState.value = _uiState.value.copy(
+                comments = _uiState.value.comments.map { comment ->
+                    val avatar = avatars[comment.commentId]
+                    if (avatar.isNullOrBlank()) comment else comment.copy(userAvatar = avatar)
+                }
+            )
         }
     }
 

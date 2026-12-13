@@ -40,7 +40,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.github.learningplatform.data.ad.TakuAds
 import com.github.learningplatform.domain.model.ReportTarget
 import com.github.learningplatform.ui.ad.TakuNativeAdCard
@@ -76,6 +79,18 @@ fun CommunityScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     // 社区信息流里直接举报帖子：弹窗目标为空时不显示
     var reportTarget by remember { mutableStateOf<ReportTarget?>(null) }
+
+    // 从文章详情返回（或切回社区 Tab）时补一次「已赞 / 已藏」：
+    // 用户可能在详情里点了赞/收藏，列表卡片要跟着亮起来。
+    // 不整页重拉，避免丢滚动位置。
+    // 用 repeatOnLifecycle 而不是挂 ON_RESUME 观察者：NavHost 返回时页面可能
+    // 重新组合时已经处于 RESUMED，那样就永远收不到 ON_RESUME（HomeScreen 踩过）。
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            viewModel.refreshInteractionStates()
+        }
+    }
 
     Column(
         modifier = Modifier

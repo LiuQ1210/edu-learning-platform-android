@@ -20,6 +20,16 @@ data class ArticleDto(
     val commentCount: Int = 0,
     /** 收藏数：后端 /post/list 已返回 favoriteCount，列表卡片的星标计数用 */
     val favoriteCount: Int = 0,
+    /**
+     * 当前用户是否已点赞 / 已收藏（列表卡片据此点亮爱心、星标）。
+     *
+     * 后端 `/post/list` **不保证**返回这两个字段（详情接口也不稳定），
+     * 所以社区流、话题页拿到列表后会用
+     * [com.github.learningplatform.data.repository.InteractionRepository.getActiveStates]
+     * 批量补一次，再把结果写回这里。
+     */
+    val isLiked: Boolean = false,
+    val isFavorited: Boolean = false,
     val publishTime: String = "",
     /** 是否精华（后端 `isFeatured`：1/0，「精华」tab 就是 featured=true 过滤出来的） */
     val isFeatured: Boolean = false,

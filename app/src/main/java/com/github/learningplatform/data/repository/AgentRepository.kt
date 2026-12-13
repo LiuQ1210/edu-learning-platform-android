@@ -110,14 +110,14 @@ class AgentRepository @Inject constructor(
      * 提交 PPT 生成。
      *
      * 契约：topic 只做标题，最长 100 字；content 是正文素材，最长 8000 字。
+     * 产品规则：页数固定 [PPT_PAGES] 页，不开放用户自选；
      * 本地先校验，避免白跑一次网络再拿回中文错误。
      */
     suspend fun startPpt(
         topic: String,
         content: String = "",
         videoId: Long? = null,
-        sessionId: Long? = null,
-        pages: Int = 6
+        sessionId: Long? = null
     ): AgentTaskStart {
         val trimmedTopic = topic.trim()
         if (trimmedTopic.isEmpty()) throw ApiException(400, "PPT 主题不能为空")
@@ -133,7 +133,7 @@ class AgentRepository @Inject constructor(
         }
         val body = buildJsonObject {
             put("topic", trimmedTopic)
-            put("pages", pages)
+            put("pages", PPT_PAGES)
             if (content.isNotBlank()) put("content", content)
             if (videoId != null && videoId > 0) put("videoId", videoId)
             if (sessionId != null && sessionId > 0) put("sessionId", sessionId)
@@ -351,6 +351,9 @@ class AgentRepository @Inject constructor(
     }
 
     companion object {
+
+        /** 产品规则：PPT 固定 6 页，不开放用户自选（后端 `/ppt/generate` 的 pages 入参是 1~20） */
+        private const val PPT_PAGES = 6
 
         /** 旧版回答结尾带 `[来源: 课程-章节]` 标记，refs 已单独展示，正文里去掉避免重复 */
         private val SOURCE_TAG = Regex("""\[来源[:：][^\]]*]""")

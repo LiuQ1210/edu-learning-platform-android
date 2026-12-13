@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.github.learningplatform.data.remote.dto.ArticleDto
 import com.github.learningplatform.data.repository.ArticleRepository
 import com.github.learningplatform.data.repository.CategoryRepository
+import com.github.learningplatform.data.repository.InteractionRepository
 import com.github.learningplatform.ui.course.CATEGORY_TYPE_ARTICLE
 import com.github.learningplatform.ui.readableMessage
 import com.github.learningplatform.ui.isStaleRequest
@@ -41,11 +42,18 @@ data class CommunityUiState(
 @HiltViewModel
 class CommunityViewModel @Inject constructor(
     private val articleRepository: ArticleRepository,
-    private val categoryRepository: CategoryRepository
+    private val categoryRepository: CategoryRepository,
+    interactionRepository: InteractionRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(CommunityUiState())
     val uiState: StateFlow<CommunityUiState> = _uiState.asStateFlow()
+
+    /** 列表接口不返回已赞/已藏，卡片上的爱心和星标靠它批量补 */
+    private val feedInteraction = ArticleFeedInteractionSync(interactionRepository)
+
+    /** 补状态的请求正在飞：回前台的补刷别叠一发 */
+    private var syncingStates = false
 
     init {
         loadCategories()
@@ -99,6 +107,9 @@ class CommunityViewModel @Inject constructor(
         // reset 时开启新一轮；飞行中的旧请求返回后因代次不匹配而被丢弃
         val generation = if (reset) snapshot.generation + 1 else snapshot.generation
 
+        // 重新拉第一页：列表里的赞藏计数回到服务端权威值，之前的 ±1 记录作废
+        if (reset) feedInteraction.reset()
+
         viewModelScope.launch {
             _uiState.value = snapshot.copy(
                 isLoading = reset,
@@ -123,6 +134,9 @@ class CommunityViewModel @Inject constructor(
                     pageNum = nextPage,
                     hasMore = accumulated.size < page.total
                 )
+                // 列表先渲染，再补「已赞 / 已藏」：多两路小查询，但不要让它拖慢首屏；
+                // 补到后卡片上的爱心/星标再点亮
+                syncInteractionStates(adjustCounts = false, generation = generation)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -133,6 +147,45 @@ class CommunityViewModel @Inject constructor(
                     error = if (reset) e.readableMessage() else _uiState.value.error
                 )
             }
+        }
+    }
+
+    /**
+     * 页面回到前台时调用：用户可能刚在文章详情里点了赞 / 收藏，
+     * 列表页拿不到实时推送，只能回源把当前这批文章的状态补一次。
+     *
+     * 只刷布尔状态（以及状态翻转对应的 ±1 计数），不整页重拉：
+     * 重拉会丢滚动位置，也白白多下一次 `/post/list`。
+     */
+    fun refreshInteractionStates() {
+        val state = _uiState.value
+        // 首屏还在加载 / 已有一次补状态在飞：这时的列表状态本来就会由那次补上
+        if (state.articles.isEmpty() || state.isLoading || syncingStates) return
+        val generation = state.generation
+        viewModelScope.launch { syncInteractionStates(adjustCounts = true, generation = generation) }
+    }
+
+    private suspend fun syncInteractionStates(adjustCounts: Boolean, generation: Int) {
+        syncingStates = true
+        try {
+            val current = _uiState.value
+            if (current.articles.isEmpty()) return
+            // 允许修正计数的 id 要在查询前取：本次查到的文章还没有「服务端确认过的旧布尔」
+            val adjustable = feedInteraction.countAdjustableIds(adjustCounts)
+            // 失败返回 null：保持原样，别把已经点亮的图标熄灭
+            val states = feedInteraction.query(current.articles) ?: return
+            if (_uiState.value.isStaleRequest(generation)) return
+            // 查询期间可能刚翻页：合并到最新那份列表上，别把新加的一页覆盖掉
+            val latest = _uiState.value
+            _uiState.value = latest.copy(
+                articles = latest.articles.mergeActiveStates(
+                    likedIds = states.likedIds,
+                    favoritedIds = states.favoritedIds,
+                    countAdjustableIds = adjustable
+                )
+            )
+        } finally {
+            syncingStates = false
         }
     }
 }
