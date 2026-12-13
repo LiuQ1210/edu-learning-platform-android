@@ -99,6 +99,20 @@ class SearchViewModel @Inject constructor(
         load(reset = false)
     }
 
+    /**
+     * 点击热门搜索项：把它当作一次搜索行为记入历史。
+     *
+     * 热门榜展示的是内容标题而不是热词，点进去直接看详情、不走搜索接口；
+     * 但用户主观上就是「从搜索页点了一个词」，所以标题要和手动输入一样
+     * 写进搜索历史，否则会出现「手动搜有历史、点热门没历史」的不一致。
+     * 标题为空或只有空白时不记录，避免历史里出现空胶囊。
+     */
+    fun onHotItemOpened(title: String) {
+        val word = title.trim()
+        if (word.isEmpty()) return
+        viewModelScope.launch { userPreferences.recordSearchHistory(word) }
+    }
+
     /** 删除单条搜索历史（胶囊右上角的叉叉）。 */
     fun removeHistory(keyword: String) {
         viewModelScope.launch { userPreferences.removeSearchHistory(keyword) }
