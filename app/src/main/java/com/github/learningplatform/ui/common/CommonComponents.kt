@@ -137,18 +137,21 @@ fun NetImage(
     }
 }
 
-/** 圆形头像，url 为空时回退到首字母 */
+/** 圆形头像，url 为空时回退到首字母；[onClick] 非空时整块头像可点（如评论区点头像看主页） */
 @Composable
 fun Avatar(
     url: String,
     name: String,
     modifier: Modifier = Modifier,
-    size: Dp = 40.dp
+    size: Dp = 40.dp,
+    onClick: (() -> Unit)? = null
 ) {
     Box(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
+            // 先裁剪再点：点击波纹也跟着头像一起被裁成圆形
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .background(Primary.copy(alpha = 0.12f)),
         contentAlignment = Alignment.Center
     ) {

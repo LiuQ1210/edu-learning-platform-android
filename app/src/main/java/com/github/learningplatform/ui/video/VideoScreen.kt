@@ -85,6 +85,7 @@ import com.github.learningplatform.ui.common.ErrorState
 import com.github.learningplatform.ui.common.LoadingState
 import com.github.learningplatform.ui.common.NetImage
 import com.github.learningplatform.ui.common.formatCount
+import com.github.learningplatform.ui.community.UserProfileSheet
 import com.github.learningplatform.ui.nav.NavIcons
 import com.github.learningplatform.ui.theme.HighlightWash
 import com.github.learningplatform.ui.theme.Primary
@@ -116,6 +117,10 @@ private sealed interface FeedItem {
 @Composable
 fun VideoScreen(
     onOpenPlayer: (Long, Long?) -> Unit,
+    /** 评论头像上拉框里的跳转：文章 / 课程 / 完整主页 */
+    onOpenArticle: (Long) -> Unit = {},
+    onOpenCourse: (Long) -> Unit = {},
+    onOpenFullProfile: (Long) -> Unit = {},
     viewModel: VideoViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -126,6 +131,8 @@ fun VideoScreen(
     val skippedAdPages = remember { mutableStateListOf<Int>() }
     // 本次进入视频页后的自动拉起次数，对应后端 maxAutoPerSession
     var autoPlayCount by remember { mutableStateOf(0) }
+    // 点评论者头像查看其主页：存 userId，为空时不显示上拉框
+    var profileSheetUserId by remember { mutableStateOf<Long?>(null) }
 
     // 点赞/收藏/分享失败都会写 message，必须在画面上可见（黑底视频流里没有别的位置）
     LaunchedEffect(uiState.message) {
@@ -279,7 +286,28 @@ fun VideoScreen(
             onLoadMore = viewModel::loadMoreComments,
             onPostComment = viewModel::postComment,
             onDeleteComment = viewModel::deleteComment,
+            onAvatarClick = { uid -> if (uid > 0L) profileSheetUserId = uid },
             onDismiss = viewModel::closeComments
+        )
+    }
+
+    // 评论者主页上拉框：叠在评论弹层之上，关闭后回到评论列表
+    profileSheetUserId?.let { userId ->
+        UserProfileSheet(
+            userId = userId,
+            onDismiss = { profileSheetUserId = null },
+            onOpenFullProfile = {
+                profileSheetUserId = null
+                onOpenFullProfile(it)
+            },
+            onOpenArticle = {
+                profileSheetUserId = null
+                onOpenArticle(it)
+            },
+            onOpenCourse = {
+                profileSheetUserId = null
+                onOpenCourse(it)
+            }
         )
     }
 }
@@ -949,6 +977,7 @@ private fun CommentsSheet(
     onLoadMore: () -> Unit,
     onPostComment: (String, Long) -> Unit,
     onDeleteComment: (Long) -> Unit,
+    onAvatarClick: (Long) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1021,7 +1050,8 @@ private fun CommentsSheet(
                                 replyToUser = reply.userName
                             },
                             onDelete = { onDeleteComment(comment.commentId) },
-                            onDeleteReply = onDeleteComment
+                            onDeleteReply = onDeleteComment,
+                            onAvatarClick = { onAvatarClick(comment.userId) }
                         )
                     }
                     if (hasMore) {
@@ -1097,7 +1127,19 @@ private fun CommentsSheet(
 }
 
 @Composable
-private fun CommentRow(comment: CommentDto, highlighted: Boolean = false, highlightReplyId: Long? = null, forceExpand: Boolean = false, isMine: Boolean = false, myUserId: Long = 0L, onReply: () -> Unit = {}, onDelete: () -> Unit = {}, onDeleteReply: (Long) -> Unit = {}, onReplyReply: (HotReplyDto) -> Unit = {}) {
+private fun CommentRow(
+    comment: CommentDto,
+    highlighted: Boolean = false,
+    highlightReplyId: Long? = null,
+    forceExpand: Boolean = false,
+    isMine: Boolean = false,
+    myUserId: Long = 0L,
+    onReply: () -> Unit = {},
+    onDelete: () -> Unit = {},
+    onDeleteReply: (Long) -> Unit = {},
+    onReplyReply: (HotReplyDto) -> Unit = {},
+    onAvatarClick: () -> Unit = {}
+) {
     var liked by remember { mutableStateOf(comment.isLiked) }
     var likeCnt by remember { mutableStateOf(comment.likeCount) }
     Row(modifier = Modifier
@@ -1106,7 +1148,12 @@ private fun CommentRow(comment: CommentDto, highlighted: Boolean = false, highli
         .background(if (highlighted) HighlightWash else Color.Transparent)
         .padding(horizontal = if (highlighted) 8.dp else 0.dp, vertical = 10.dp)
     ) {
-        Avatar(url = comment.userAvatar, name = comment.userName, size = 36.dp)
+        Avatar(
+            url = comment.userAvatar,
+            name = comment.userName,
+            size = 36.dp,
+            onClick = onAvatarClick
+        )
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(

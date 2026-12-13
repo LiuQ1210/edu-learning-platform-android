@@ -491,7 +491,11 @@ fun MainScaffold(
                     if (focusId > 0L) videoViewModel.setFocus(focusId)
                 }
                 VideoScreen(
-                    onOpenPlayer = onOpenPlayer
+                    onOpenPlayer = onOpenPlayer,
+                    // 评论头像上拉框：进入作者文章 / 课程或完整主页
+                    onOpenArticle = { navController.navigate(Routes.articleDetail(it)) },
+                    onOpenCourse = { navController.navigate(Routes.courseDetail(it)) },
+                    onOpenFullProfile = { navController.navigate(Routes.blogHome(it)) }
                 )
             }
 
@@ -614,7 +618,11 @@ fun MainScaffold(
                     onBack = { navController.popBackStack() },
                     onOpenAuthor = { navController.navigate(Routes.blogHome(it)) },
                     onOpenTag = { navController.navigate(Routes.tagArticles(it)) },
-                    onEdit = { navController.navigate(Routes.articleEdit(it)) }
+                    onEdit = { navController.navigate(Routes.articleEdit(it)) },
+                    // 评论区头像上拉框：进入该用户的文章 / 课程或完整主页
+                    onOpenArticle = { navController.navigate(Routes.articleDetail(it)) },
+                    onOpenCourse = { navController.navigate(Routes.courseDetail(it)) },
+                    onOpenFullProfile = { navController.navigate(Routes.blogHome(it)) }
                 )
             }
 

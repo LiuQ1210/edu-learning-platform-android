@@ -87,6 +87,7 @@ import com.github.learningplatform.ui.common.MetaText
 import com.github.learningplatform.ui.common.SectionHeader
 import com.github.learningplatform.ui.common.TagChip
 import com.github.learningplatform.ui.common.formatCount
+import com.github.learningplatform.ui.community.UserProfileSheet
 import com.github.learningplatform.ui.nav.NavIcons
 import com.github.learningplatform.ui.report.ReportDialog
 import com.github.learningplatform.ui.theme.Divider
@@ -113,6 +114,10 @@ fun ArticleDetailScreen(
     onOpenAuthor: (Long) -> Unit,
     onOpenTag: (Long) -> Unit,
     onEdit: (Long) -> Unit,
+    /** 评论区头像上拉框里的跳转：文章 / 课程 / 完整主页 */
+    onOpenArticle: (Long) -> Unit = {},
+    onOpenCourse: (Long) -> Unit = {},
+    onOpenFullProfile: (Long) -> Unit = {},
     viewModel: ArticleDetailViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -138,6 +143,8 @@ fun ArticleDetailScreen(
     var reportTarget by remember { mutableStateOf<ReportTarget?>(null) }
     // 右上角「更多」菜单（当前只有举报）
     var moreMenuExpanded by remember { mutableStateOf(false) }
+    // 点评论者头像查看其主页：存 userId，为空时不显示上拉框
+    var profileSheetUserId by remember { mutableStateOf<Long?>(null) }
 
     // 只读态给一句轻提示（评论/点赞/收藏后端都要求已发布）
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -435,6 +442,9 @@ fun ArticleDetailScreen(
                                 replyToCommentId = reply.commentId
                                 replyToName = reply.userName
                             },
+                            onAvatarClick = {
+                                if (comment.userId > 0L) profileSheetUserId = comment.userId
+                            },
                             onReport = {
                                 reportTarget = ReportTarget.comment(comment.commentId, comment.content)
                             },
@@ -541,6 +551,26 @@ fun ArticleDetailScreen(
     // 举报帖子 / 评论 / 回复共用一个弹窗，具体提交接口由 ReportTarget.type 决定
     reportTarget?.let { target ->
         ReportDialog(target = target, onDismiss = { reportTarget = null })
+    }
+
+    // 评论者主页：点头像拉起的上拉框，跳转前先关掉，避免返回详情页时弹框还在
+    profileSheetUserId?.let { userId ->
+        UserProfileSheet(
+            userId = userId,
+            onDismiss = { profileSheetUserId = null },
+            onOpenFullProfile = {
+                profileSheetUserId = null
+                onOpenFullProfile(it)
+            },
+            onOpenArticle = {
+                profileSheetUserId = null
+                onOpenArticle(it)
+            },
+            onOpenCourse = {
+                profileSheetUserId = null
+                onOpenCourse(it)
+            }
+        )
     }
 }
 
@@ -880,6 +910,8 @@ private fun CommentItem(
     onDeleteReply: (Long) -> Unit,
     onReply: () -> Unit = {},
     onReplyReply: (HotReplyDto) -> Unit = {},
+    /** 点头像看评论者主页 */
+    onAvatarClick: () -> Unit = {},
     onReport: () -> Unit = {},
     onReportReply: (HotReplyDto) -> Unit = {}
 ) {
@@ -897,7 +929,12 @@ private fun CommentItem(
         // 二级回复默认折叠，只露第一条，点入口再展开全部（同视频评论区）
         var repliesExpanded by remember { mutableStateOf(false) }
         Row(verticalAlignment = Alignment.Top) {
-            Avatar(url = comment.userAvatar, name = comment.userName, size = 32.dp)
+            Avatar(
+                url = comment.userAvatar,
+                name = comment.userName,
+                size = 32.dp,
+                onClick = onAvatarClick
+            )
             Spacer(Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

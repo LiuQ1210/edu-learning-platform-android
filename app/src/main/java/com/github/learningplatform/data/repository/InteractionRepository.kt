@@ -1,5 +1,6 @@
 package com.github.learningplatform.data.repository
 
+import com.github.learningplatform.core.network.AuthInterceptor
 import com.github.learningplatform.core.network.RawTableData
 import com.github.learningplatform.core.network.bool
 import com.github.learningplatform.core.network.int
@@ -19,10 +20,28 @@ import com.github.learningplatform.data.remote.dto.FavoriteToggleResultDto
 import com.github.learningplatform.data.remote.dto.HotReplyDto
 import com.github.learningplatform.data.remote.dto.LikeToggleResultDto
 import com.github.learningplatform.data.remote.dto.ReplyDto
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import javax.inject.Inject
 import javax.inject.Singleton
+
+/**
+ * 一批内容里「当前用户已赞 / 已藏」的 id 集合。
+ *
+ * 列表接口不返回互动状态时的兜底结果（见 [InteractionRepository.getActiveStates]）。
+ */
+data class ActiveStates(
+    val likedIds: Set<Long> = emptySet(),
+    val favoritedIds: Set<Long> = emptySet()
+) {
+    companion object {
+        /** 游客 / 空列表：什么都没点亮 */
+        val EMPTY = ActiveStates()
+    }
+}
 
 /**
  * 统一互动仓库（对接后端 ApiV1 接口）。
@@ -32,7 +51,10 @@ import javax.inject.Singleton
  */
 @Singleton
 class InteractionRepository @Inject constructor(
-    private val interactionApi: InteractionApi
+    private val interactionApi: InteractionApi,
+    private val userAvatarRepository: UserAvatarRepository,
+    /** 只用来判断有没有登录态：游客不该为「是否已赞」去撞 401 */
+    private val authInterceptor: AuthInterceptor
 ) {
 
     // ---- 点赞/收藏 ----
@@ -74,6 +96,37 @@ class InteractionRepository @Inject constructor(
         return body.longList("ids").ifEmpty { body.payload().longList("ids") }
     }
 
+    /**
+     * 批量查「当前用户是否已赞 / 已藏」，点赞、收藏两路并发。
+     *
+     * 用于列表页：`/post/list`、短视频列表都不返回这两个状态，不批量补一次，
+     * 列表上的爱心 / 星标永远是空心，只有点进详情才亮（社区流、话题页、视频流都踩过）。
+     *
+     * @return 查询结果；**接口失败返回 null**，调用方应保持原有状态 ——
+     *         网络抖动时把已经点亮的图标熄灭，比不刷新更糟。
+     *         未登录直接返回 [ActiveStates.EMPTY]（游客本来就没有赞藏）。
+     */
+    suspend fun getActiveStates(targetType: Int, targetIds: List<Long>): ActiveStates? {
+        if (targetIds.isEmpty()) return ActiveStates.EMPTY
+        // 游客没有登录态：`/interaction/status` 需要登录，硬查会拿到 401 并被
+        // SessionExpiryInterceptor 当成掉线踢回登录页。没有账号就没有赞藏，按空处理。
+        if (!authInterceptor.hasToken()) return ActiveStates.EMPTY
+        return try {
+            coroutineScope {
+                val liked = async { getActiveIds(targetType, 1, targetIds) }
+                val favorited = async { getActiveIds(targetType, 2, targetIds) }
+                ActiveStates(
+                    likedIds = liked.await().toSet(),
+                    favoritedIds = favorited.await().toSet()
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     /** 查某个目标的真实互动数 */
     suspend fun getInteractionCount(targetType: Int, targetId: Long, type: Int): Int =
         interactionApi.getCount(
@@ -108,6 +161,29 @@ class InteractionRepository @Inject constructor(
             nextCursor = if (hasMore) (pageNum + 1).toString() else "",
             list = list
         )
+    }
+
+    /**
+     * 给评论补全作者头像。
+     *
+     * 后端 `/api/v1/comment/list` 的行里不带头像字段（只有 userId/userName），
+     * 评论区直接渲染 [CommentDto.userAvatar] 永远是空。这里按 userId 去公开资料
+     * 接口取头像；调用方应在评论列表先展示后，用后台协程调用本方法再回填，
+     * 避免头像请求拖慢评论首屏。
+     */
+    suspend fun withUserAvatars(comments: List<CommentDto>): List<CommentDto> {
+        val missing = comments.filter { it.userAvatar.isBlank() && it.userId > 0 }
+        if (missing.isEmpty()) return comments
+        val avatars = userAvatarRepository.avatarsFor(missing.map { it.userId })
+        if (avatars.isEmpty()) return comments
+        return comments.map { comment ->
+            val avatar = avatars[comment.userId]
+            if (comment.userAvatar.isBlank() && !avatar.isNullOrBlank()) {
+                comment.copy(userAvatar = avatar)
+            } else {
+                comment
+            }
+        }
     }
 
     /** 后端评论接口未提供单独的回复列表，先返回空 */
