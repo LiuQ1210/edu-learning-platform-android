@@ -54,3 +54,6 @@ app/build/
 # 测试输出（截图、logcat、导出报告等，仅本地留存）
 /输出/
 /_dsh_tmp/
+
+# Kotlin 编译会话临时文件
+/.kotlin/
