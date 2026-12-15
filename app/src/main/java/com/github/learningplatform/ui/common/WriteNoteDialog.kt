@@ -60,8 +60,8 @@ fun WriteNoteDialog(
     var title by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
 
-    // 正文为空就没必要保存 —— 笔记可以没标题，但不能没内容
-    val canSave = content.isNotBlank() && !saving
+    // 后端创建/更新笔记都要求标题非空，这里同步卡住：标题和正文都有内容才允许保存
+    val canSave = title.isNotBlank() && content.isNotBlank() && !saving
 
     AlertDialog(
         onDismissRequest = { if (!saving) onDismiss() },
@@ -115,7 +115,7 @@ fun WriteNoteDialog(
                     value = title,
                     onValueChange = { title = it },
                     label = "标题",
-                    placeholder = "笔记标题（可留空）"
+                    placeholder = "笔记标题（必填）"
                 )
 
                 Spacer(Modifier.height(10.dp))

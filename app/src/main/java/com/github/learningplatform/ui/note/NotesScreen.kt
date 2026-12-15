@@ -344,7 +344,7 @@ fun NoteDetailScreen(
                 value = uiState.editTitle,
                 onValueChange = viewModel::onEditTitleChange,
                 label = "标题",
-                placeholder = "笔记标题"
+                placeholder = "笔记标题（必填）"
             )
             Spacer(Modifier.height(14.dp))
 

@@ -165,6 +165,12 @@ class NotesViewModel @Inject constructor(
     fun saveCurrentNote() {
         val note = _uiState.value.currentNote ?: return
         if (_uiState.value.saving) return
+        // 后端更新接口同样要求标题非空，编辑时清空标题要当场拦下，不要发一次注定失败的请求
+        val title = _uiState.value.editTitle.trim()
+        if (title.isEmpty()) {
+            _uiState.value = _uiState.value.copy(message = "标题不能为空")
+            return
+        }
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(saving = true)
             try {
@@ -173,7 +179,7 @@ class NotesViewModel @Inject constructor(
                     noteRepository.updateNote(
                         note.noteId,
                         UpdateNoteRequest(
-                            title = _uiState.value.editTitle,
+                            title = title,
                             content = _uiState.value.editContent
                         )
                     )
@@ -184,7 +190,7 @@ class NotesViewModel @Inject constructor(
                     notes = _uiState.value.notes.map {
                         if (it.noteId == note.noteId)
                             it.copy(
-                                title = _uiState.value.editTitle,
+                                title = title,
                                 content = _uiState.value.editContent
                             )
                         else it

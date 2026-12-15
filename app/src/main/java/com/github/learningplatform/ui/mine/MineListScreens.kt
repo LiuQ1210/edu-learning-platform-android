@@ -245,6 +245,7 @@ fun FavoritesScreen(
                         title = item.title,
                         cover = item.cover,
                         subtitle = item.collectTime,
+                        author = item.author,
                         onClick = { onOpenTarget(item.targetType, item.targetId) }
                     )
                     Box(
@@ -316,6 +317,7 @@ fun WatchHistoryScreen(
                                 append(" 秒")
                             }
                         },
+                        author = item.author,
                         onClick = { onOpenTarget(item.targetType, item.targetId) }
                     )
                     Box(
@@ -384,6 +386,7 @@ internal fun TargetRow(
     title: String,
     cover: String,
     subtitle: String,
+    author: String = "",
     onClick: () -> Unit
 ) {
     Row(
@@ -393,17 +396,18 @@ internal fun TargetRow(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // 封面统一占位：文章类内容后端可能不返回封面（cover 为空串），
-        // 以前整块不占位，列表左右参差；现在固定尺寸 + NetImage 的默认占位图，
-        // 空封面 / 地址失效时显示统一图标，加载成功再覆盖。
-        NetImage(
-            url = cover,
-            modifier = Modifier
-                .width(110.dp)
-                .height(66.dp),
-            radius = 10.dp
-        )
-        Spacer(Modifier.width(12.dp))
+        // 封面只在真正有图时占位：文章类内容后端不返回封面（cover 为空串），
+        // 之前统一铺灰底占位图，视觉上像加载失败；课程/视频有封面才显示，文章按纯文字行呈现。
+        if (cover.isNotBlank()) {
+            NetImage(
+                url = cover,
+                modifier = Modifier
+                    .width(110.dp)
+                    .height(66.dp),
+                radius = 10.dp
+            )
+            Spacer(Modifier.width(12.dp))
+        }
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title.ifBlank { "内容已删除" },
@@ -414,7 +418,10 @@ internal fun TargetRow(
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(6.dp))
-            MetaText(subtitle)
+            // 文章类内容没有封面，作者是区分条目的主要信息，跟在标题下方左侧
+            MetaText(
+                if (author.isBlank()) subtitle else "作者：$author · $subtitle"
+            )
         }
     }
 }

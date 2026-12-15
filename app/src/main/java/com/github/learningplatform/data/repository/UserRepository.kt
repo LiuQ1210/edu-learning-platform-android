@@ -187,6 +187,8 @@ class UserRepository @Inject constructor(
                 title = it.str("title"),
                 // 文档 3.7 的字段名是 cover；兼容早期后端返回的 coverUrl
                 cover = it.str("cover").ifBlank { it.str("coverUrl") },
+                // 作者昵称：文章类后端返回 author，课程/视频为 null
+                author = it.str("author"),
                 // 文档字段是 collectTime；兼容老后端返回的 createTime
                 collectTime = it.str("collectTime").ifBlank { it.str("createTime") }
             )
@@ -208,6 +210,8 @@ class UserRepository @Inject constructor(
                 title = it.str("title"),
                 // 文档 3.8 的字段名是 cover；兼容早期后端返回的 coverUrl
                 cover = it.str("cover").ifBlank { it.str("coverUrl") },
+                // 作者昵称：文章类后端返回 author，课程/视频为 null
+                author = it.str("author"),
                 // 文档字段是 collectTime；兼容老后端返回的 createTime
                 collectTime = it.str("collectTime").ifBlank { it.str("createTime") }
             )
@@ -230,7 +234,9 @@ class UserRepository @Inject constructor(
                 // 文档 3.9 的字段名是 cover；兼容早期后端返回的 coverUrl
                 cover = it.str("cover").ifBlank { it.str("coverUrl") },
                 progressSeconds = it.int("position"),
-                lastViewTime = it.str("lastViewTime")
+                lastViewTime = it.str("lastViewTime"),
+                // 后端目前不返回作者，保留映射以便字段补齐后自动生效
+                author = it.str("author")
             )
         }
         return PageData(total = table.total, list = list)

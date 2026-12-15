@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.github.learningplatform.data.remote.dto.MyCourseDto
 import com.github.learningplatform.data.remote.dto.UserTargetItemDto
 import com.github.learningplatform.data.remote.dto.ViewHistoryItemDto
+import com.github.learningplatform.data.repository.ArticleRepository
 import com.github.learningplatform.data.repository.UserRepository
 import com.github.learningplatform.ui.readableMessage
 import com.github.learningplatform.ui.isStaleRequest
@@ -174,6 +175,7 @@ data class WatchHistoryUiState(
 @HiltViewModel
 class WatchHistoryViewModel @Inject constructor(
     private val userRepository: UserRepository,
+    private val articleRepository: ArticleRepository,
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
 
@@ -217,6 +219,48 @@ class WatchHistoryViewModel @Inject constructor(
         }
     }
 
+    private val authorCache = mutableMapOf<Long, String>()
+
+    /**
+     * 观看历史的文章行要显示作者，但 `/api/v1/history/list` 只返回浏览者 userId，
+     * 不含作者字段。这里按帖子详情逐条回查一次昵称，结果缓存，分页/切页不再重复请求。
+     *
+     * 每批 4 条串行，避免一页 20 条同时打 20 个请求；查失败的条目保持无作者，
+     * 不至于因为一个详情接口报错让整页列表变成错误态。
+     */
+    private suspend fun backfillAuthors(generation: Int, targetType: Int?) {
+        if (targetType != 1) return
+        val targets = _uiState.value.items
+            .filter { it.targetType == 1 && it.author.isBlank() && authorCache[it.targetId] == null }
+            .map { it.targetId }
+            .distinct()
+        if (targets.isEmpty()) return
+
+        targets.chunked(4).forEach { chunk ->
+            chunk.forEach { postId ->
+                authorCache[postId] = try {
+                    articleRepository.getArticleDetail(postId).authorName
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    ""
+                }
+            }
+            if (_uiState.value.isStaleRequest(generation)) return
+            val state = _uiState.value
+            _uiState.value = state.copy(
+                items = state.items.map { item ->
+                    val cached = authorCache[item.targetId].orEmpty()
+                    if (item.targetType == 1 && item.author.isBlank() && cached.isNotBlank()) {
+                        item.copy(author = cached)
+                    } else {
+                        item
+                    }
+                }
+            )
+        }
+    }
+
     private fun load(reset: Boolean) {
         val snapshot = _uiState.value
         val nextPage = if (reset) 1 else snapshot.pageNum + 1
@@ -242,6 +286,7 @@ class WatchHistoryViewModel @Inject constructor(
                     pageNum = nextPage,
                     hasMore = accumulated.size < page.total
                 )
+                backfillAuthors(generation, snapshot.targetType)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {

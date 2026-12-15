@@ -45,6 +45,8 @@ data class UserTargetItemDto(
     val targetId: Long = 0,
     val title: String = "",
     val cover: String = "",
+    /** 内容作者昵称：后端对文章类返回，课程/视频可能为 null */
+    val author: String = "",
     val collectTime: String = ""
 )
 
@@ -56,7 +58,9 @@ data class ViewHistoryItemDto(
     val title: String = "",
     val cover: String = "",
     val progressSeconds: Int = 0,
-    val lastViewTime: String = ""
+    val lastViewTime: String = "",
+    /** 后端 history/list 不返回作者，由 ViewModel 逐条回查帖子详情补齐 */
+    val author: String = ""
 )
 
 /** 3.12 签到日历（月度统计） */

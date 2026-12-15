@@ -406,7 +406,7 @@ class ArticleDetailViewModel @Inject constructor(
             try {
                 noteRepository.createNote(
                     CreateNoteRequest(
-                        title = title,
+                        title = title.trim(),
                         content = content,
                         sourceType = Constants.TARGET_ARTICLE,
                         sourceId = articleId

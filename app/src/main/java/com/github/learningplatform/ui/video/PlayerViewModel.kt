@@ -260,7 +260,7 @@ class PlayerViewModel @Inject constructor(
             try {
                 noteRepository.createNote(
                     CreateNoteRequest(
-                        title = title,
+                        title = title.trim(),
                         content = content,
                         sourceType = Constants.TARGET_COURSE,
                         sourceId = courseId,

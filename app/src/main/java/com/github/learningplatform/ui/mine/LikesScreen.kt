@@ -76,6 +76,7 @@ fun LikesScreen(
                         title = item.title,
                         cover = item.cover,
                         subtitle = item.collectTime,
+                        author = item.author,
                         onClick = { onOpenTarget(item.targetType, item.targetId) }
                     )
                     Box(
